@@ -15,7 +15,8 @@ public final class CorePolicyCheck {
                 "pill edge settings must use the current frame and keep the handle inside it");
         require(Appearance.Value.CLOCK_POSITION.normalize(3)==0
                 &&Appearance.Value.CLOCK_POSITION.normalize(1)==1
-                &&Appearance.Value.CLOCK_POSITION.normalize(2)==2,
+                &&Appearance.Value.CLOCK_POSITION.normalize(2)==2
+                &&Appearance.Value.CLOCK_POSITION.normalize(Appearance.CLOCK_STATUS_END)==Appearance.CLOCK_STATUS_END,
                 "removed clock position must use the default and keep the supported positions");
         for(int flags=-1;flags<64;flags++)require(CorePolicy.updateCapability(flags)==(flags==1||flags==8),"unexpected capability bypass "+flags);
         require(!CorePolicy.installation(new StackTraceElement[]{frame("com.android.server.accounts.AccountManagerService","hasSignatureCapability")}),"account auth must stay original");

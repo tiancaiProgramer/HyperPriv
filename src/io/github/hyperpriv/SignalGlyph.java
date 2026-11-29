@@ -123,8 +123,9 @@ final class SignalGlyph extends Drawable {
         drawDuoCap(canvas, x, ringY, radius, 150);
         drawDuoCap(canvas, x, ringY, radius, 390);
 
-        float start = second < 0 ? 150 : 270 - first * 30;
-        float end = second < 0 ? 150 + first * 60 : 270 + second * 30;
+        int firstLevel = Math.max(0, first);
+        float start = second < 0 ? 150 : 270 - firstLevel * 30;
+        float end = second < 0 ? 150 + firstLevel * 60 : 270 + second * 30;
         ink(ringColor, true);
         paint.setStyle(Paint.Style.STROKE);
         drawDuoArc(canvas, start, end, halfGap);

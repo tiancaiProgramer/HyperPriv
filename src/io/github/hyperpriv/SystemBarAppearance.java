@@ -9,9 +9,12 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import io.github.libxposed.api.XposedInterface.Chain;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.text.SimpleDateFormat;
@@ -20,12 +23,15 @@ import java.util.Locale;
 import java.util.TimeZone;
 import java.util.WeakHashMap;
 
-/** Appearance of the collapsed phone status bar. Each slot registers independently. */
+/** Appearance of SystemUI status bars. Each slot registers independently. */
 final class SystemBarAppearance {
     private static final String NOTIFICATION_CONTAINER = "notificationIcons";
+    private static final String NOTIFICATION_HEADER = "com.android.systemui.qs.MiuiNotificationHeaderView";
     private final AppearanceHooks hooks;
     private final WeakHashMap<TextView, Runnable> clockTicks = new WeakHashMap<>();
     private final WeakHashMap<TextView, Float> originalClockSizes = new WeakHashMap<>();
+    private final WeakHashMap<View, Integer> cameraRingEdges = new WeakHashMap<>();
+    private NetworkSpeedAppearance networkSpeed;
     private Locale clockLocale;
     private boolean clock24;
     private SimpleDateFormat clockFormat;
@@ -41,9 +47,16 @@ final class SystemBarAppearance {
         if (hooks.supports(Appearance.Value.NOTIFICATIONS)) hooks.register("notification_limit", this::notifications);
         installBattery();
         if (hooks.supports(CLOCK_POSITION)) hooks.register("status_clock", this::clock);
+        if (hooks.supports(CLOCK_POSITION) && hooks.value(CLOCK_POSITION) == Appearance.CLOCK_STATUS_END)
+            hooks.register("shade_clock_position", this::shadeClock);
         if (hooks.supports(START_MARGIN)) hooks.register("status_padding", this::padding);
-        if (hooks.supports(SUCCESSION))
-            hooks.register("status_speed", () -> new NetworkSpeedAppearance(hooks, this).install());
+        if (hooks.supports(SUCCESSION)) {
+            hooks.register("status_speed", () -> {
+                NetworkSpeedAppearance speed = new NetworkSpeedAppearance(hooks, this);
+                speed.install();
+                networkSpeed = speed;
+            });
+        }
         if (hooks.supports(SIGNAL) || hooks.custom(NETWORK_ORDER) || hooks.supports(ICON_GAP))
             hooks.register("status_signals", () -> new SignalAppearance(hooks, this).install());
     }
@@ -83,15 +96,35 @@ final class SystemBarAppearance {
         return findBar(view, true);
     }
 
-    private static View findBar(View view, boolean includeKeyguard) {
+    private static View findBar(View view, boolean includePanels) {
         for (View node = view; node != null; node = node.getParent() instanceof View ? (View) node.getParent() : null) {
             String type = node.getClass().getName();
-            if (PHONE_BAR.equals(type) || (includeKeyguard && KEYGUARD_BAR.equals(type))) return node;
+            if (PHONE_BAR.equals(type) || (includePanels
+                    && (KEYGUARD_BAR.equals(type) || controlCenterBar(node)))) return node;
         }
         return null;
     }
 
     static boolean keyguardBar(View bar) { return KEYGUARD_BAR.equals(bar.getClass().getName()); }
+    Object layoutPhoneNetworkSpeed(ViewGroup row, int iconSpacing, Chain chain) throws Throwable {
+        return networkSpeed == null ? chain.proceed() : networkSpeed.layoutPhoneRow(row, iconSpacing, chain);
+    }
+
+    int cameraRingEdge(View host) {
+        return cameraRingEdges.getOrDefault(host, 0);
+    }
+
+    void setCameraRingEdge(View host, int edge) {
+        if (phoneBar(host) != host || edge == cameraRingEdge(host)) return;
+        if (edge == 0) cameraRingEdges.remove(host);
+        else cameraRingEdges.put(host, edge);
+        host.requestLayout();
+    }
+
+    static boolean controlCenterBar(View bar) {
+        String type = bar.getClass().getName();
+        return CONTROL_CENTER_BAR.equals(type) || CONTROL_CENTER_TRANSITION_BAR.equals(type);
+    }
 
     boolean islandShown(View bar) {
         for (String name : new String[]{"focused_notif_view", "focus_status"}) {
@@ -132,17 +165,19 @@ final class SystemBarAppearance {
         Executable measure = hooks.method(AppearanceSupport.BATTERY, "onMeasure", "V", "I", "I");
         Field style = hooks.field(AppearanceSupport.BATTERY, "mBatteryStyle", int.class);
         Runnable hit = hooks.firstHit("status_battery");
+        Runnable controlCenterHit = hooks.firstHit("control_center_battery");
         io.github.libxposed.api.XposedInterface.Hooker adjust = chain -> {
             Object result = chain.proceed();
             View battery = (View) chain.getThisObject();
-            if (!hooks.active() || statusBar(battery) == null) return result;
+            View host = statusBar(battery);
+            if (!hooks.active() || host == null) return result;
             if (mode == Appearance.BATTERY_HIDDEN_STYLE) battery.setVisibility(View.GONE);
             if (mode == Appearance.BATTERY_PERCENT_STYLE) {
                 hide(battery, "battery_icon_container", "battery_image", "hollow_battery_image");
                 showBatteryPercent(battery);
             }
             if (hooks.custom(CHARGE_MARK) || mode == Appearance.BATTERY_PERCENT_STYLE) hide(battery, "battery_charge_out_image");
-            hit.run();
+            if (controlCenterBar(host)) controlCenterHit.run(); else hit.run();
             return result;
         };
         hooks.hook(update, adjust);
@@ -227,7 +262,7 @@ final class SystemBarAppearance {
             View view = child(bar, "clock");
             if (view instanceof TextView && view.getClass().getName().equals(CLOCK)) {
                 TextView clock = (TextView) view;
-                positionClock(clock);
+                positionClock(bar, clock);
                 refreshClock(clock);
             }
             return result;
@@ -236,6 +271,34 @@ final class SystemBarAppearance {
 
     private boolean isClock(View clock) {
         return clock.getId() == id(clock, "clock") && phoneBar(clock) != null;
+    }
+
+    private void shadeClock() throws Exception {
+        Executable inflate = hooks.method(NOTIFICATION_HEADER, "onFinishInflate", "V");
+        Runnable hit = hooks.firstHit("shade_clock_position");
+        hooks.hook(inflate, chain -> {
+            Object result = chain.proceed();
+            if (!hooks.active()) return result;
+            View header = (View) chain.getThisObject();
+            View container = child(header, "notification_header_clock_container");
+            if (!(container instanceof LinearLayout)) return result;
+            LinearLayout row = (LinearLayout) container;
+            if (row.getOrientation() != LinearLayout.HORIZONTAL) return result;
+            boolean moved = false;
+            for (String name : new String[]{"horizontal_time", "big_time"}) {
+                View time = child(row, name);
+                if (!(time instanceof TextView) || time.getParent() != row) continue;
+                ViewGroup.LayoutParams params = time.getLayoutParams();
+                row.removeView(time);
+                row.addView(time, params);
+                moved = true;
+            }
+            if (moved) {
+                row.setHorizontalGravity(Gravity.END);
+                hit.run();
+            }
+            return result;
+        });
     }
 
     private void refreshClock(TextView clock) {
@@ -291,15 +354,43 @@ final class SystemBarAppearance {
         clock.postDelayed(run, 1000 - SystemClock.uptimeMillis() % 1000);
     }
 
-    private void positionClock(TextView clock) {
+    private void positionClock(View bar, TextView clock) {
         int where = hooks.value(CLOCK_POSITION);
         if (where == 0 || !(clock.getParent() instanceof ViewGroup)) return;
         ViewGroup parent = (ViewGroup) clock.getParent();
+        if (where == Appearance.CLOCK_STATUS_END) {
+            View contents = child(bar, "status_bar_contents");
+            View icons = child(bar, "system_icon_area");
+            if (!(contents instanceof LinearLayout) || icons == null || icons.getParent() != contents
+                    || !(icons.getLayoutParams() instanceof LinearLayout.LayoutParams)
+                    || !(clock.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
+            LinearLayout row = (LinearLayout) contents;
+            if (row.getOrientation() != LinearLayout.HORIZONTAL) return;
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    (LinearLayout.LayoutParams) clock.getLayoutParams());
+            parent.removeView(clock);
+            row.addView(clock, row.indexOfChild(icons) + 1, params);
+            reserveClockSpace(icons);
+            // SystemUI can restore MATCH_PARENT when the screen or cutout configuration changes.
+            icons.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) ->
+                    reserveClockSpace(view));
+            return;
+        }
         View notifications = child(parent, "notification_icon_area");
         if (notifications == null || notifications.getParent() != parent) return;
         ViewGroup.LayoutParams params = clock.getLayoutParams();
         parent.removeView(clock);
         parent.addView(clock, parent.indexOfChild(notifications) + where - 1, params);
+    }
+
+    private static void reserveClockSpace(View icons) {
+        if (!(icons.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) icons.getLayoutParams();
+        if (params.width == ViewGroup.LayoutParams.MATCH_PARENT) {
+            params.width = 0;
+            params.weight = 1;
+            icons.setLayoutParams(params);
+        }
     }
 
     private void padding() throws Exception {

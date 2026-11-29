@@ -2,17 +2,25 @@ package io.github.hyperpriv;
 
 import static io.github.hyperpriv.Appearance.Value.*;
 
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.net.TrafficStats;
 import android.os.SystemClock;
-import android.graphics.Paint;
 import android.util.TypedValue;
+import android.view.Display;
+import android.view.DisplayCutout;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
+import io.github.libxposed.api.XposedInterface.Chain;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.WeakHashMap;
+import java.util.function.BiConsumer;
 
 final class NetworkSpeedAppearance {
     private final AppearanceHooks hooks;
@@ -23,6 +31,9 @@ final class NetworkSpeedAppearance {
     private double up, down;
     private boolean sampled, hidden;
     private final Paint.FontMetrics topMetrics = new Paint.FontMetrics(), bottomMetrics = new Paint.FontMetrics();
+    private final int[] rowLocation = new int[2];
+    private Field measuredIcons;
+    private View hiddenDuringLayout;
 
     NetworkSpeedAppearance(AppearanceHooks hooks, SystemBarAppearance bar) {
         this.hooks = hooks;
@@ -36,24 +47,41 @@ final class NetworkSpeedAppearance {
         Executable visible = hooks.method(owner, "isIconVisible", "Z");
         Runnable hit = hooks.firstHit("status_speed");
         Runnable keyguardHit = hooks.firstHit("keyguard_speed");
+        Runnable controlCenterHit = hooks.firstHit("control_center_speed");
+        BiConsumer<View, View> render = (view, host) -> {
+            views.put(view, true);
+            if (hooks.active() && custom()) {
+                apply(view);
+                if (SystemBarAppearance.keyguardBar(host)) keyguardHit.run();
+                else if (SystemBarAppearance.controlCenterBar(host)) controlCenterHit.run();
+                else hit.run();
+            } else {
+                restore(view);
+            }
+        };
         io.github.libxposed.api.XposedInterface.Hooker renderSpeed = chain -> {
             Object result = chain.proceed();
             View view = (View) chain.getThisObject();
             View host = SystemBarAppearance.statusBar(view);
-            if (host == null) return result;
-            views.put(view, true);
-            boolean custom = hooks.custom(SUCCESSION) || hooks.custom(SPEED_UNIT) || hooks.custom(SPEED_THRESHOLD)
-                    || hooks.custom(SPEED_SIZE) || hooks.custom(SPEED_GAP);
-            if (hooks.active() && custom && view.isShown()) {
-                apply(view);
-                if (SystemBarAppearance.keyguardBar(host)) keyguardHit.run(); else hit.run();
-            } else if (!hooks.active() || !custom) {
-                restore(view);
-            }
+            if (host != null) render.accept(view, host);
             return result;
         };
         hooks.hook(update, renderSpeed);
         hooks.hook(set, renderSpeed);
+        hooks.register("status_speed_clearance", () ->
+                measuredIcons = hooks.field(AppearanceSupport.STATUS_ICONS, "measureViews", List.class));
+        hooks.register("control_center_speed_layout", () -> {
+            Executable measure = hooks.method(AppearanceSupport.STATUS_ICONS, "onMeasure", "V", "I", "I");
+            hooks.hook(measure, chain -> {
+                View container = (View) chain.getThisObject();
+                View host = SystemBarAppearance.statusBar(container);
+                if (host != null && SystemBarAppearance.controlCenterBar(host) && hooks.active() && custom()) {
+                    View view = bar.child(container, "fullscreen_network_speed_view");
+                    if (view != null && update.getDeclaringClass().isInstance(view)) render.accept(view, host);
+                }
+                return chain.proceed();
+            });
+        });
         hooks.onRefresh(() -> {
             hidden = false;
             for (View view : new ArrayList<>(views.keySet())) {
@@ -65,11 +93,61 @@ final class NetworkSpeedAppearance {
             }
         });
         hooks.hook(visible, chain -> {
+            if (hiddenDuringLayout != null && chain.getThisObject() == hiddenDuringLayout) return false;
             Object result = chain.proceed();
             if (hidden && hooks.active() && hooks.custom(SPEED_THRESHOLD) && SystemBarAppearance.statusBar((View) chain.getThisObject()) != null)
                 return false;
             return result;
         });
+    }
+
+    Object layoutPhoneRow(ViewGroup row, int iconSpacing, Chain chain) throws Throwable {
+        if (measuredIcons == null || hooks.value(CLOCK_POSITION) != Appearance.CLOCK_STATUS_END
+                || hooks.value(SUCCESSION) != 2 || row.getLayoutDirection() != View.LAYOUT_DIRECTION_LTR)
+            return chain.proceed();
+        View host = SystemBarAppearance.phoneBar(row);
+        if (host == null) return chain.proceed();
+        View previous = hiddenDuringLayout;
+        hiddenDuringLayout = overflowingSpeed(row, host, iconSpacing);
+        try {
+            return chain.proceed();
+        } finally {
+            hiddenDuringLayout = previous;
+        }
+    }
+
+    private View overflowingSpeed(ViewGroup row, View host, int iconSpacing) throws IllegalAccessException {
+        List<?> icons = (List<?>) measuredIcons.get(row);
+        if (icons == null || icons.isEmpty() || row.getWidth() <= 0) return null;
+        int screenBoundary = bar.cameraRingEdge(host);
+        Display display = host.getDisplay();
+        DisplayCutout cutout = display == null ? null : display.getCutout();
+        if (cutout != null) {
+            Rect hole = cutout.getBoundingRectTop();
+            if (!hole.isEmpty()) screenBoundary = Math.max(screenBoundary, hole.right);
+        }
+        row.getLocationOnScreen(rowLocation);
+        int left = row.getPaddingStart();
+        if (screenBoundary > rowLocation[0])
+            left = Math.max(left, screenBoundary - rowLocation[0] + Math.round(AppearanceHooks.dp(row, 2)));
+        int right = row.getWidth() - row.getPaddingEnd();
+        // Follow the vendor's right-to-left icon packing, including spacing after clipped slots.
+        for (int index = icons.size() - 1; index >= 0; index--) {
+            if (!(icons.get(index) instanceof View)) continue;
+            View icon = (View) icons.get(index);
+            int width = icon.getMeasuredWidth();
+            if (AppearanceSupport.SPEED.equals(icon.getClass().getName())) {
+                if (width > 0 && right - width < left) return icon;
+                return null;
+            }
+            right -= width + icon.getPaddingStart() + icon.getPaddingEnd() + iconSpacing;
+        }
+        return null;
+    }
+
+    private boolean custom() {
+        return hooks.custom(SUCCESSION) || hooks.custom(SPEED_UNIT) || hooks.custom(SPEED_THRESHOLD)
+                || hooks.custom(SPEED_SIZE) || hooks.custom(SPEED_GAP);
     }
 
     private void apply(View view) {
@@ -87,8 +165,10 @@ final class NetworkSpeedAppearance {
         }
         if (hooks.custom(SPEED_GAP)) {
             int delta = Math.round(AppearanceHooks.dp(view, hooks.value(SPEED_GAP)));
-            view.setPaddingRelative(Math.max(0, original.start + delta), view.getPaddingTop(),
-                    Math.max(0, original.end + delta), view.getPaddingBottom());
+            int start = Math.max(0, original.start + delta);
+            int end = Math.max(0, original.end + delta);
+            if (view.getPaddingStart() != start || view.getPaddingEnd() != end)
+                view.setPaddingRelative(start, view.getPaddingTop(), end, view.getPaddingBottom());
         }
         if (!hooks.custom(SUCCESSION) && !hooks.custom(SPEED_UNIT) && !hooks.custom(SPEED_THRESHOLD)) return;
         sample();

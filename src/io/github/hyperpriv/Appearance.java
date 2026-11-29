@@ -9,6 +9,7 @@ final class Appearance {
     static final int BATTERY_TOP_STYLE = 5;
     static final int BATTERY_CUTOUT_STYLE = 6;
     static final int DUO_SIGNAL_STYLE = 5;
+    static final int CLOCK_STATUS_END = 4;
     static final String SYSTEM_UI = "com.android.systemui";
     static final String HOME = "com.miui.home";
     static final String CAMERA = "com.android.camera";
@@ -34,7 +35,8 @@ final class Appearance {
                 "状态栏圆环", "顶部电量条", "前摄挖孔电量环"),
         TOP_BAR_PERCENT("显示电量百分比", "关闭", "开启"),
         CHARGE_MARK("隐藏充电标记", "跟随系统", "隐藏"),
-        CLOCK_POSITION("时钟位置", "跟随系统", "在通知图标左侧", "在通知图标右侧"),
+        CLOCK_POSITION("时钟位置", "跟随系统", "在通知图标左侧", "在通知图标右侧",
+                null, "状态栏最右侧"),
         CLOCK_SECONDS("显示秒数", "跟随系统", "显示"),
         CLOCK_DATE("时钟旁显示日期／星期", "关闭", "月日", "星期", "月日和星期"),
         CLOCK_SIZE("时钟字号", 0, 18, 0, " sp"),
@@ -84,6 +86,8 @@ final class Appearance {
             // Both former dot styles now use the wider two-row bars; keep the Duo ID stable.
             if (this == SIGNAL && (value == 3 || value == 4)) return 2;
             if (this == BATTERY && value == LEGACY_BATTERY_FRAME_STYLE) return BATTERY_PERCENT_STYLE;
+            // Keep the former centered position mapped to the system default.
+            if (this == CLOCK_POSITION && value == 3) return initial;
             return value < min || value > max || (this == NOTIFICATIONS && value > 0 && value < 4)
                     || ((this == CLOCK_SIZE || this == SPEED_SIZE) && value > 0 && value < 7)
                     ? initial : value;

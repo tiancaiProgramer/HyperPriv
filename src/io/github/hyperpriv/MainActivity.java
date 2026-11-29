@@ -361,7 +361,7 @@ public final class MainActivity extends Activity {
                 .setTitle(target.title)
                 .setMessage(target.description)
                 .setNegativeButton("取消",null)
-                .setPositiveButton(target==AppearanceReload.Target.SYSTEM_UI?"应用":"重启",(dialog,which)->{
+                .setPositiveButton("重启",(dialog,which)->{
                     action.setEnabled(false);
                     new Thread(()->{
                         String result=AppearanceReload.run(getApplicationContext(),target);
@@ -600,8 +600,7 @@ public final class MainActivity extends Activity {
         if(now-lastSaveNotice>=2500){
             lastSaveNotice=now;
             String applied=value==Appearance.Value.HOME_SCALE?"已保存，重启系统桌面后生效"
-                    :topBarPercent?(requested?"已发送外观刷新请求":"已保存，点「重载系统界面」应用")
-                    :Appearance.requiresUiRestart(value)?"已保存，重启手机后生效":"已保存，点「重载系统界面」应用";
+                    :requested?"已发送外观刷新请求":"已保存，点「重载系统界面」应用";
             Toast.makeText(this,Settings.remote==null?"已保存在本机，连接框架后同步":applied,Toast.LENGTH_SHORT).show();
         }
     }

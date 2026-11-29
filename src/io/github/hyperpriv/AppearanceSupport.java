@@ -11,6 +11,10 @@ final class AppearanceSupport {
     static final String NOTIFICATIONS = "com.android.systemui.statusbar.phone.NotificationIconContainer";
     static final String PHONE_BAR = "com.android.systemui.statusbar.phone.MiuiPhoneStatusBarView";
     static final String KEYGUARD_BAR = "com.android.systemui.statusbar.phone.MiuiKeyguardStatusBarView";
+    static final String CONTROL_CENTER_BAR =
+            "com.android.systemui.controlcenter.phone.widget.ControlCenterStatusBarIcon";
+    static final String CONTROL_CENTER_TRANSITION_BAR =
+            "com.android.systemui.controlcenter.phone.widget.ControlCenterFakeStatusIcons";
     static final String GESTURE = "com.android.systemui.navigationbar.gestural.NavigationHandle";
     static final String MIUI_DECORATION = "com.android.wm.shell.multitasking.miuimultiwinswitch.miuiwindowdecor.decoration.";
     static final String BATTERY = "com.android.systemui.statusbar.views.MiuiBatteryMeterView";
