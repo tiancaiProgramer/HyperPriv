@@ -11,12 +11,15 @@ final class RuntimeProfile {
     private static HdmiCompatibility.Match hdmiMatch=HdmiCompatibility.Match.NONE;
     private static Map<String,AppearanceSupport.Match> appearanceMatches=Collections.emptyMap();
     private static AppearanceSupport.StatusMatch statusMatch=AppearanceSupport.StatusMatch.NONE;
+    private static boolean navHeightAvailable;
     static HdmiCompatibility.Match hdmiMatch(){return hdmiMatch;}
     static AppearanceSupport.Match appearanceMatch(String key){
         if(Appearance.STATUS.equals(key))return statusMatch.match;
         return appearanceMatches.getOrDefault(key,AppearanceSupport.Match.NONE);
     }
-    static boolean appearanceOptionAvailable(Appearance.Value value){return statusMatch.supports(value);}
+    static boolean appearanceOptionAvailable(Appearance.Value value){
+        return value==Appearance.Value.PILL_NAV_HEIGHT?navHeightAvailable:statusMatch.supports(value);
+    }
     static boolean batteryStyleAvailable(int mode){return statusMatch.supportsBatteryStyle(mode);}
     static void helper(HelperCompatibility.Match match){helper=match;}
     static RomPolicy.State state(){return current;}
@@ -36,6 +39,7 @@ final class RuntimeProfile {
         helper=null;
         hdmiMatch=HdmiCompatibility.Match.NONE;
         statusMatch=AppearanceSupport.StatusMatch.NONE;
+        navHeightAvailable=false;
         Map<String,AppearanceSupport.Match> appearance=new HashMap<>();
         Map<String,List<Rule>> candidates=new HashMap<>();Map<String,DexEntrances.Result> scans=new HashMap<>();
         for(String pkg:Options.TARGETS)try{
@@ -54,6 +58,8 @@ final class RuntimeProfile {
                         appearanceHash,info.applicationInfo.sourceDir,
                         info.applicationInfo.splitSourceDirs,true);
             }
+            if(pkg.equals(Appearance.SYSTEM_UI))navHeightAvailable=AppearanceSupport.supportsNavHeight(
+                    info.applicationInfo.sourceDir,info.applicationInfo.splitSourceDirs);
             if(pkg.equals(HelperCompatibility.PACKAGE))helper=HelperCompatibility.resolve(info.getLongVersionCode(),EuEnvironment.hash(info.applicationInfo.sourceDir),info.applicationInfo.sourceDir,Settings.local(context).getBoolean(Compatibility.KEY,Options.defaultValue(Compatibility.KEY)));
             if(eu&&(pkg.equals("com.miui.packageinstaller")||pkg.equals("com.miui.securitycenter")||pkg.equals("com.android.settings")||pkg.equals("com.miui.guardprovider")))hashes.put(pkg,EuEnvironment.hash(info.applicationInfo.sourceDir));
             List<Rule> rules=presenceRules(pkg,info.getLongVersionCode());

@@ -13,6 +13,20 @@ public final class CorePolicyCheck {
                 &&Appearance.pillTop(170,5,200,Appearance.Value.PILL_Y.max,1)==145
                 &&Appearance.pillTop(195,5,200,-12,2)==195,
                 "pill edge settings must use the current frame and keep the handle inside it");
+        require("5v".equals(Appearance.signalBadge(5,true,5,true,false))
+                &&"4/5v".equals(Appearance.signalBadge(4,true,5,true,false))
+                &&"5/4v".equals(Appearance.signalBadge(5,true,4,true,false))
+                &&"5g".equals(Appearance.signalBadge(5,false,0,false,false))
+                &&"4v/5g".equals(Appearance.signalBadge(4,true,5,false,false))
+                &&"v".equals(Appearance.signalBadge(4,true,5,false,true))
+                &&Appearance.signalBadge(4,false,5,false,true)==null,
+                "combined SIM badge preserves primary order, deduplicates identical cards and hides generations");
+        require(Appearance.Value.PILL_NAV_HEIGHT.normalize(0)==0
+                &&Appearance.Value.PILL_NAV_HEIGHT.normalize(16)==16
+                &&Appearance.Value.PILL_NAV_HEIGHT.normalize(40)==40
+                &&Appearance.Value.PILL_NAV_HEIGHT.normalize(1)==0
+                &&Appearance.Value.PILL_NAV_HEIGHT.normalize(17)==0,
+                "navigation region defaults to the system and accepts supported heights");
         require(Appearance.Value.CLOCK_POSITION.normalize(3)==0
                 &&Appearance.Value.CLOCK_POSITION.normalize(1)==1
                 &&Appearance.Value.CLOCK_POSITION.normalize(2)==2

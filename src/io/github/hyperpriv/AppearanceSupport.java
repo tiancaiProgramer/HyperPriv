@@ -16,6 +16,7 @@ final class AppearanceSupport {
     static final String CONTROL_CENTER_TRANSITION_BAR =
             "com.android.systemui.controlcenter.phone.widget.ControlCenterFakeStatusIcons";
     static final String GESTURE = "com.android.systemui.navigationbar.gestural.NavigationHandle";
+    static final String NAVIGATION_BAR = "com.android.systemui.navigationbar.views.NavigationBar";
     static final String MIUI_DECORATION = "com.android.wm.shell.multitasking.miuimultiwinswitch.miuiwindowdecor.decoration.";
     static final String BATTERY = "com.android.systemui.statusbar.views.MiuiBatteryMeterView";
     static final String BATTERY_INDICATOR = "com.android.systemui.statusbar.views.BatteryIndicator";
@@ -173,6 +174,13 @@ final class AppearanceSupport {
     private static boolean exactSystemUi(int sdk, long version, String hash) {
         return sdk == 36 && version == 202501210L
                 && "0ac0c967145dd5cda61b682525ed78d6d25c8abc31e8e32789138bfb2813ebac".equals(hash);
+    }
+
+    static boolean supportsNavHeight(String path, String[] splits) {
+        return has(apkPaths(path, splits), Collections.singletonList(method(Appearance.GESTURE, NAVIGATION_BAR,
+                "getBarLayoutParamsForRotation", "Landroid/view/WindowManager$LayoutParams;", "I")),
+                Arrays.asList(field(NAVIGATION_BAR, "mNavBarMode", "I"),
+                        field(NAVIGATION_BAR, "mContext", "Landroid/content/Context;")));
     }
     private static String[] apkPaths(String path, String[] splits) {
         List<String> paths = new ArrayList<>();

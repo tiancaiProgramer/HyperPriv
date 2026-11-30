@@ -133,7 +133,7 @@ final class BatteryRings {
             int style = hooks.value(BATTERY);
             boolean controlCenter = SystemBarAppearance.controlCenterBar(bar);
             boolean top = style == Appearance.BATTERY_TOP_STYLE || (style == 0 && nativeTopSelected);
-            if (!hooks.active() || hooks.value(SIGNAL) == Appearance.DUO_SIGNAL_STYLE
+            if (!hooks.active() || Appearance.combinedSignal(hooks.value(SIGNAL))
                     || (!top && style != Appearance.BATTERY_RING_STYLE && style != Appearance.BATTERY_CUTOUT_STYLE)) {
                 restoreDrawings();
                 return true;
@@ -409,7 +409,7 @@ final class BatteryRings {
         }
 
         static float boltSpace(float size, int bolts) {
-            return bolts == 0 ? 0 : size * (.18f + .43f * bolts);
+            return bolts == 0 ? 0 : size * .61f;
         }
 
         void update(int width, int height, float x, float y, float radius, float stroke,
@@ -451,18 +451,20 @@ final class BatteryRings {
             canvas.drawText(label, textX, y - (font.ascent + font.descent) / 2f, paint);
             if (bolts == 0) return;
             float left = textX + paint.measureText(label) / 2f + labelSize * .18f;
-            for (int i = 0; i < bolts; i++) {
-                float x = left + labelSize * (.43f * i + .215f);
-                bolt.reset();
-                bolt.moveTo(x + labelSize * .10f, y - labelSize * .36f);
-                bolt.lineTo(x - labelSize * .20f, y + labelSize * .04f);
-                bolt.lineTo(x - labelSize * .03f, y + labelSize * .04f);
-                bolt.lineTo(x - labelSize * .10f, y + labelSize * .36f);
-                bolt.lineTo(x + labelSize * .20f, y - labelSize * .07f);
-                bolt.lineTo(x + labelSize * .03f, y - labelSize * .07f);
-                bolt.close();
-                canvas.drawPath(bolt, paint);
+            if (bolts == 2) {
+                ChargeGlyph.drawQuick(canvas, bolt, paint, left + labelSize * .215f, y, labelSize * .66f);
+                return;
             }
+            float x = left + labelSize * .215f;
+            bolt.reset();
+            bolt.moveTo(x + labelSize * .10f, y - labelSize * .36f);
+            bolt.lineTo(x - labelSize * .20f, y + labelSize * .04f);
+            bolt.lineTo(x - labelSize * .03f, y + labelSize * .04f);
+            bolt.lineTo(x - labelSize * .10f, y + labelSize * .36f);
+            bolt.lineTo(x + labelSize * .20f, y - labelSize * .07f);
+            bolt.lineTo(x + labelSize * .03f, y - labelSize * .07f);
+            bolt.close();
+            canvas.drawPath(bolt, paint);
         }
 
         @Override public void setAlpha(int alpha) {}

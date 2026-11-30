@@ -9,6 +9,8 @@ final class Appearance {
     static final int BATTERY_TOP_STYLE = 5;
     static final int BATTERY_CUTOUT_STYLE = 6;
     static final int DUO_SIGNAL_STYLE = 5;
+    static final int DUO_THICK_SIGNAL_STYLE = 6;
+    static final int DUO_CAPSULE_SIGNAL_STYLE = 7;
     static final int CLOCK_STATUS_END = 4;
     static final String SYSTEM_UI = "com.android.systemui";
     static final String HOME = "com.miui.home";
@@ -21,9 +23,9 @@ final class Appearance {
     static final String[] KEYS = {STATUS, GESTURE, ICONS, WATERMARK};
 
     enum Value {
-        NOTIFICATIONS("通知图标上限", 0, 9, 0, " 个"),
+        NOTIFICATIONS("自定义通知图标上限", 0, 9, 0, " 个"),
         SIGNAL("移动信号样式", "跟随系统", "切分双排（细）", "切分双排（粗）",
-                null, null, "Duo（合并电量、Wi-Fi 和移动信号）"),
+                null, null, "类 Duo 三合一（细线）", "类 Duo 三合一（粗线）", "Duo 胶囊"),
         SIGNAL_SIZE("信号图标大小", 75, 125, 100, "%"),
         SIGNAL_GAP("双排信号行距", 0, 4, 1, " dp"),
         SIGNAL_Y("信号图标上下微调", -3, 3, 0, " dp"),
@@ -58,7 +60,8 @@ final class Appearance {
         RING_HIDE_PERCENT("显示电量百分比", "显示", "隐藏"),
         CUTOUT_RING_PERCENT("显示电量百分比", "关闭", "开启"),
         CUTOUT_RING_GAP("圆环离挖孔的距离", 0, 5, 0, " dp"),
-        CUTOUT_RING_STROKE("圆环粗细", 1, 4, 2, " dp");
+        CUTOUT_RING_STROKE("圆环粗细", 1, 4, 2, " dp"),
+        PILL_NAV_HEIGHT("底部导航区域高度", 0, 40, 0, " dp");
 
         static final Value[] ALL = values();
         final String key, label, unit;
@@ -86,6 +89,7 @@ final class Appearance {
             // Both former dot styles now use the wider two-row bars; keep the Duo ID stable.
             if (this == SIGNAL && (value == 3 || value == 4)) return 2;
             if (this == BATTERY && value == LEGACY_BATTERY_FRAME_STYLE) return BATTERY_PERCENT_STYLE;
+            if (this == PILL_NAV_HEIGHT && value > 0 && (value < 16 || value % 2 != 0)) return initial;
             // Keep the former centered position mapped to the system default.
             if (this == CLOCK_POSITION && value == 3) return initial;
             return value < min || value > max || (this == NOTIFICATIONS && value > 0 && value < 4)
@@ -102,7 +106,8 @@ final class Appearance {
             }
             if ((this == START_MARGIN || this == END_MARGIN || this == ICON_GAP)
                     && value == 0) return "系统默认";
-            if ((this == NOTIFICATIONS || this == CLOCK_SIZE || this == SPEED_SIZE || this == PILL_HEIGHT)
+            if ((this == NOTIFICATIONS || this == CLOCK_SIZE || this == SPEED_SIZE || this == PILL_HEIGHT
+                    || this == PILL_NAV_HEIGHT)
                     && value == 0) return "跟随系统";
             return this == PILL_RADIUS && value == -1 ? "跟随系统" : value + unit;
         }
@@ -112,11 +117,24 @@ final class Appearance {
         switch (value) {
             case BATTERY: case CHARGE_MARK:
             case CLOCK_POSITION: case NETWORK_ORDER:
-            case PILL_HEIGHT: case PILL_Y:
+            case PILL_HEIGHT: case PILL_Y: case PILL_NAV_HEIGHT:
                 return true;
             default:
                 return false;
         }
+    }
+
+    static boolean combinedSignal(int mode) {
+        return mode == DUO_SIGNAL_STYLE || mode == DUO_THICK_SIGNAL_STYLE || mode == DUO_CAPSULE_SIGNAL_STYLE;
+    }
+
+    static String signalBadge(int main, boolean mainVolte, int second, boolean secondVolte, boolean hideGeneration) {
+        if (hideGeneration) return mainVolte || secondVolte ? "v" : null;
+        if (main == 0) return second == 0 ? (mainVolte || secondVolte ? "v" : null) : second + (secondVolte ? "v" : "g");
+        String first = main + (mainVolte ? "v" : "g");
+        if (second == 0 || main == second && mainVolte == secondVolte) return first;
+        String last = second + (secondVolte ? "v" : "g");
+        return (mainVolte == secondVolte ? Integer.toString(main) : first) + "/" + last;
     }
 
     static int homeScaleLimit(int original, int cellWidth) {

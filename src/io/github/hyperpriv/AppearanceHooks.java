@@ -7,11 +7,15 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.view.SurfaceControl;
+import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
@@ -72,13 +76,13 @@ final class AppearanceHooks {
         int[] next = readConfig();
         boolean needsRestart = false;
         boolean batteryOverride = custom(BATTERY) || custom(CHARGE_MARK);
-        boolean changesDuo = (next[SIGNAL.ordinal()] == Appearance.DUO_SIGNAL_STYLE)
-                != (value(SIGNAL) == Appearance.DUO_SIGNAL_STYLE);
+        boolean changesDuo = Appearance.combinedSignal(next[SIGNAL.ordinal()]) != Appearance.combinedSignal(value(SIGNAL));
         for (Appearance.Value value : Appearance.Value.ALL) {
             int index = value.ordinal();
             if (next[index] == config[index] || value == HOME_SCALE
                     || Appearance.GESTURE.equals(key) != value.name().startsWith("PILL_")) continue;
-            if (Appearance.requiresUiRestart(value)
+            boolean resetGesture = value.name().startsWith("PILL_") && next[index] == value.initial;
+            if (Appearance.requiresUiRestart(value) && !resetGesture
                     || (value == SIGNAL && changesDuo && batteryOverride)) {
                 next[index] = config[index];
                 needsRestart = true;
@@ -100,7 +104,7 @@ final class AppearanceHooks {
     }
 
     boolean supports(Appearance.Value value) { return status == null || status.supports(value); }
-    boolean hasNativeBatteryStyles() { return status != null && NativeBatteryStyle.available(status.match); }
+    boolean hasNativeBatteryStyles() { return status != null && NativeBatteryStyle.available(context); }
     void watch(View view) {
         synchronized (views) {
             views.put(view, Boolean.TRUE);
@@ -215,11 +219,15 @@ final class AppearanceHooks {
     }
 
     private boolean customHandle() {
-        return active() && (custom(PILL_WIDTH) || custom(PILL_HEIGHT) || custom(PILL_RADIUS)
-                || custom(PILL_Y) || custom(PILL_COLOR) || custom(PILL_OPACITY));
+        return active() && (customHandleGeometry() || custom(PILL_COLOR) || custom(PILL_OPACITY));
+    }
+
+    private boolean customHandleGeometry() {
+        return custom(PILL_WIDTH) || custom(PILL_HEIGHT) || custom(PILL_RADIUS) || custom(PILL_Y);
     }
 
     private void installHandle() {
+        if (custom(PILL_NAV_HEIGHT)) register("gesture_navigation_region", this::installNavigationHeight);
         register("gesture_task_handle", this::installTaskHandle);
         register("gesture_handle", () -> {
             String owner = AppearanceSupport.GESTURE;
@@ -243,6 +251,14 @@ final class AppearanceHooks {
                 Canvas canvas = (Canvas) chain.getArg(0);
                 Paint paint = (Paint) paintField.get(handle);
                 if (taskHandleInstalled && paint.getAlpha() == 0) return chain.proceed();
+                int color = paint.getColor();
+                int alpha = paint.getAlpha();
+                if (!customHandleGeometry()) {
+                    paint.setColor(pillColor(color));
+                    paint.setAlpha(pillAlpha(alpha));
+                    try { return chain.proceed(); }
+                    finally { paint.setColor(color); }
+                }
                 float progress = pulse.getFloat(handle);
                 boolean contracting = shrink.getBoolean(handle);
                 float h = contracting ? 0 : extraHeight.getFloat(handle) * progress;
@@ -252,16 +268,50 @@ final class AppearanceHooks {
                 float x = handle.getWidth() / 2f;
                 float halfWidth = Math.max(1, x * value(PILL_WIDTH) / 100f + w);
                 float baseline = handle.getHeight() - bottom.getFloat(handle) - thickness + h / 2;
-                float y = Appearance.pillTop(baseline, thickness, handle.getHeight(), value(PILL_Y), dp(handle, 1));
+                float y = custom(PILL_Y)
+                        ? Appearance.pillTop(baseline, thickness, handle.getHeight(), value(PILL_Y), dp(handle, 1))
+                        : baseline;
                 float r = custom(PILL_RADIUS) ? Math.min(thickness / 2, dp(handle, value(PILL_RADIUS))) : thickness / 2;
-                int color = paint.getColor();
                 paint.setColor(pillColor(color));
-                paint.setAlpha(pillAlpha(paint.getAlpha()));
+                paint.setAlpha(pillAlpha(alpha));
                 try { canvas.drawRoundRect(x - halfWidth, y, x + halfWidth, y + thickness, r, r, paint); }
                 finally { paint.setColor(color); }
                 hit.run();
                 return null;
             });
+        });
+    }
+
+    private void installNavigationHeight() throws Exception {
+        String owner = AppearanceSupport.NAVIGATION_BAR;
+        Executable layout = method(owner, "getBarLayoutParamsForRotation", "Landroid/view/WindowManager$LayoutParams;", "I");
+        Field mode = field(owner, "mNavBarMode", int.class);
+        Field navContext = field(owner, "mContext", Context.class);
+        Field sources = Reflect.field(WindowManager.LayoutParams.class, "providedInsets");
+        Class<?> provider = sources.getType().getComponentType();
+        Method type = provider.getMethod("getType");
+        Method getSize = provider.getMethod("getInsetsSize");
+        Method setSize = provider.getMethod("setInsetsSize", Insets.class);
+        Runnable hit = firstHit("gesture_navigation_region");
+        hook(layout, chain -> {
+            WindowManager.LayoutParams params = (WindowManager.LayoutParams) chain.proceed();
+            Object bar = chain.getThisObject();
+            if (!active() || !custom(PILL_NAV_HEIGHT) || mode.getInt(bar) != 2 || params == null || params.height <= 0
+                    || (params.gravity & Gravity.VERTICAL_GRAVITY_MASK) != Gravity.BOTTOM) return params;
+            Object[] insets = (Object[]) sources.get(params);
+            if (insets == null) return params;
+            for (Object source : insets) {
+                if (source == null || (Integer) type.invoke(source) != WindowInsets.Type.navigationBars()) continue;
+                Insets size = (Insets) getSize.invoke(source);
+                if (size == null || size.bottom <= 0 || size.top != 0 || size.left != 0 || size.right != 0) return params;
+                Context displayContext = (Context) navContext.get(bar);
+                int height = Math.round(value(PILL_NAV_HEIGHT) * displayContext.getResources().getDisplayMetrics().density);
+                setSize.invoke(source, Insets.of(0, 0, 0, height));
+                params.height = Math.max(params.height, height);
+                hit.run();
+                break;
+            }
+            return params;
         });
     }
 
@@ -305,10 +355,8 @@ final class AppearanceHooks {
             int alpha = Math.round((Float) focusAlpha.invoke(folme.get(view)));
             paint.setColor(pillColor(original));
             paint.setAlpha(pillAlpha(alpha));
-            try {
-                canvas.drawRoundRect(x, 0, x + width, height,
-                        Math.min(width / 2, rx), Math.min(height / 2, ry), paint);
-            } finally { paint.setColor(original); }
+            try { canvas.drawRoundRect(x, 0, x + width, height, rx, ry, paint); }
+            finally { paint.setColor(original); }
             hit.run();
             return null;
         });
@@ -317,7 +365,7 @@ final class AppearanceHooks {
             Executable measure = method(prefix + "MiuiDecorationBottomViewHost", "getSurfaceHeight", "F");
             Field hostContext = field(prefix + "MiuiDecorationBottomViewHost", "mContext", Context.class);
             hook(measure, chain -> {
-                if (!active()) return chain.proceed();
+                if (!active() || !custom(PILL_HEIGHT)) return chain.proceed();
                 Context viewContext = (Context) hostContext.get(chain.getThisObject());
                 return viewContext.getResources().getDisplayMetrics().density * value(PILL_HEIGHT);
             });
@@ -353,7 +401,7 @@ final class AppearanceHooks {
         hook(layout, chain -> {
             Object result = chain.proceed();
             Object decoration = chain.getThisObject(), layoutResult = chain.getArg(0);
-            if (!active() || mode.getInt(decoration) != 1 || root.get(layoutResult) == null) return result;
+            if (!active() || !custom(PILL_Y) || mode.getInt(decoration) != 1 || root.get(layoutResult) == null) return result;
             Object host = viewHost.get(decoration);
             float surfaceScale = scale.getFloat(decoration);
             if (host == null || !(surfaceScale > 0) || !Float.isFinite(surfaceScale)) return result;
@@ -377,7 +425,7 @@ final class AppearanceHooks {
                 Object result = chain.proceed();
                 float requestedScale = (Float) chain.getArg(2);
                 float surfaceScale = (Float) chain.getArg(3);
-                if (!active() || mode.getInt(decoration) != 1 || Math.abs(previousScale - requestedScale) < 1e-6f
+                if (!active() || !custom(PILL_Y) || mode.getInt(decoration) != 1 || Math.abs(previousScale - requestedScale) < 1e-6f
                         || !(surfaceScale > 0) || !Float.isFinite(surfaceScale)) return result;
                 Object host = viewHost.get(decoration), layoutResult = currentLayout.get(decoration);
                 Rect bounds = (Rect) chain.getArg(1);
@@ -401,7 +449,7 @@ final class AppearanceHooks {
             Runnable homeHit = firstHit("gesture_home_offset");
             hook(homeAnimation, chain -> {
                 Object decoration = homeDecoration.get();
-                if (decoration == null || !active()) return chain.proceed();
+                if (decoration == null || !active() || !custom(PILL_Y)) return chain.proceed();
                 Rect bounds = (Rect) taskBounds.get(decoration);
                 Context context = (Context) viewContext.get(decoration);
                 float height = ((Float) chain.getArg(4)).intValue();

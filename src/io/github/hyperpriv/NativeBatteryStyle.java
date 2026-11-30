@@ -2,6 +2,7 @@ package io.github.hyperpriv;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Process;
@@ -12,9 +13,9 @@ import java.util.concurrent.TimeUnit;
 
 enum NativeBatteryStyle {
     GRAPHIC(0, "图形方式"),
-    NUMBER_INSIDE(1, "数字在电池内"),
-    NUMBER_OUTSIDE(3, "数字在电池外"),
-    TOP_BAR(2, "顶部电量条");
+    NUMBER_INSIDE(1, "数字方式（电池内部）"),
+    NUMBER_OUTSIDE(3, "数字方式（电池外部）"),
+    TOP_BAR(2, "顶部方式");
 
     private static final String KEY = "battery_indicator_style";
     final int systemValue;
@@ -22,15 +23,13 @@ enum NativeBatteryStyle {
 
     NativeBatteryStyle(int systemValue, String title) {
         this.systemValue = systemValue;
-        this.title = title + "（系统自带）";
+        this.title = title + "（系统）";
     }
 
-    static boolean available() {
-        return available(RuntimeProfile.appearanceMatch(Appearance.STATUS));
-    }
-
-    static boolean available(AppearanceSupport.Match match) {
-        return "babylon".equals(Build.DEVICE) && match == AppearanceSupport.Match.EXACT;
+    static boolean available(Context context) {
+        if (!"babylon".equals(Build.DEVICE) && !"dada".equals(Build.DEVICE)) return false;
+        ActivityInfo activity = picker().resolveActivityInfo(context.getPackageManager(), 0);
+        return activity != null && activity.exported;
     }
 
     static Uri settingUri() {
@@ -42,7 +41,7 @@ enum NativeBatteryStyle {
     }
 
     boolean apply(Context context) {
-        if (!available()) return false;
+        if (!available(context)) return false;
         if (current(context) == systemValue) return true;
         java.lang.Process command = null;
         try {

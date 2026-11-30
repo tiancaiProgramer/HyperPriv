@@ -275,15 +275,17 @@ public final class MainActivity extends Activity {
         switch(key){
             case Appearance.STATUS:
                 LinearLayout notifications=information(values,"appearance_notification_options","通知图标");
-                label(notifications,"调整状态栏里应用通知图标的最多显示个数，实际仍受可用宽度限制。",12,MUTED,false);
+                systemSetting(notifications,"通知图标显示个数",nativeStatusIcons("show_notification_icon_count"));
+                label(notifications,"自定义上限设为「跟随系统」时，使用系统设置的个数。",12,MUTED,false);
                 appearanceOptions(notifications,Appearance.Value.NOTIFICATIONS);
                 statusNetworkAndBattery(values);
                 LinearLayout clock=information(values,"appearance_clock_options","时钟");
-                label(clock,"12／24 小时制跟随系统设置。",12,MUTED,false);
+                systemSetting(clock,"12／24 小时制",new Intent(android.provider.Settings.ACTION_DATE_SETTINGS));
                 appearanceOptions(clock,Appearance.Value.CLOCK_POSITION,Appearance.Value.CLOCK_SECONDS,
                         Appearance.Value.CLOCK_DATE,Appearance.Value.CLOCK_SIZE);
                 LinearLayout speed=information(values,"appearance_speed_options","实时网速");
-                label(speed,"需先在系统的状态栏设置中开启实时网速。",12,MUTED,false);
+                if(!systemSetting(speed,"显示实时网速",nativeStatusIcons("setting_network_speed")))
+                    label(speed,"需先在系统的状态栏设置中开启实时网速。",12,MUTED,false);
                 appearanceOptions(speed,
                         Appearance.Value.SUCCESSION,Appearance.Value.SPEED_UNIT,Appearance.Value.SPEED_THRESHOLD,
                         Appearance.Value.SPEED_SIZE,Appearance.Value.SPEED_GAP);
@@ -293,6 +295,7 @@ public final class MainActivity extends Activity {
                 break;
             case Appearance.ICONS: appearanceOptions(values,Appearance.Value.HOME_SCALE);break;
             case Appearance.GESTURE:
+                appearanceOptions(values,Appearance.Value.PILL_NAV_HEIGHT);
                 appearanceOptions(values,Appearance.Value.PILL_WIDTH,Appearance.Value.PILL_HEIGHT,
                         Appearance.Value.PILL_RADIUS,Appearance.Value.PILL_Y,Appearance.Value.PILL_COLOR);
                 label(values,"不透明度 100% 保留系统原有透明效果，0% 隐藏提示线。",12,MUTED,false);
@@ -300,6 +303,33 @@ public final class MainActivity extends Activity {
                 break;
         }
     }
+
+    private Intent nativeStatusIcons(String key){
+        if(!NativeBatteryStyle.available(this))return null;
+        return new Intent().setClassName("com.android.settings","com.android.settings.SubSettings")
+                .putExtra(":settings:show_fragment","com.android.settings.IconDisplayCustomizationSettings")
+                .putExtra(":settings:fragment_args_key",key);
+    }
+
+    private boolean systemSetting(LinearLayout parent,String title,Intent intent){
+        if(intent==null)return false;
+        android.content.pm.ActivityInfo target=intent.resolveActivityInfo(getPackageManager(),0);
+        if(target==null||!target.exported)return false;
+        String name=title+"（系统）";
+        TextView action=label(parent,name+"  ›",14,INK,false);
+        action.setMinHeight(dp(44));
+        action.setGravity(Gravity.CENTER_VERTICAL);
+        clickable(action);
+        action.setOnClickListener(view->{
+            try{
+                startActivity(intent);
+            }catch(ActivityNotFoundException|SecurityException error){
+                Toast.makeText(this,"当前系统无法打开「"+name+"」",Toast.LENGTH_SHORT).show();
+            }
+        });
+        return true;
+    }
+
     private void statusNetworkAndBattery(LinearLayout parent){
         LinearLayout group=information(parent,"appearance_network_options","信号与电量");
         appearanceOptions(group,Appearance.Value.SIGNAL);
@@ -330,8 +360,13 @@ public final class MainActivity extends Activity {
         appearanceOptions(cutout,Appearance.Value.CUTOUT_RING_PERCENT,
                 Appearance.Value.CUTOUT_RING_GAP,Appearance.Value.CUTOUT_RING_STROKE);
 
-        LinearLayout indicators=information(separate,"appearance_network_indicators","信号标记与排序");
-        appearanceOptions(indicators,Appearance.Value.NETWORK_ORDER,Appearance.Value.MOBILE_TYPE,
+        LinearLayout indicators=information(group,"appearance_network_indicators","信号标记与排序");
+        appearanceOptions(indicators,Appearance.Value.MOBILE_TYPE);
+        systemSetting(indicators,"VoLTE／VoWiFi 通话",new Intent(android.provider.Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
+                .setPackage("com.android.settings"));
+        LinearLayout standaloneIndicators=vertical();
+        indicators.addView(standaloneIndicators);
+        appearanceOptions(standaloneIndicators,Appearance.Value.NETWORK_ORDER,
                 Appearance.Value.MOBILE_HD,Appearance.Value.MOBILE_ACTIVITY);
         refreshers.add(()->{
             boolean duo=isDuoSelected();
@@ -340,10 +375,11 @@ public final class MainActivity extends Activity {
                     &&signal!=0?View.VISIBLE:View.GONE);
             signalGap.setVisibility(duo?View.GONE:View.VISIBLE);
             separate.setVisibility(duo?View.GONE:View.VISIBLE);
+            standaloneIndicators.setVisibility(duo?View.GONE:View.VISIBLE);
 
             int battery=appearanceValue(Appearance.Value.BATTERY);
             if(!RuntimeProfile.batteryStyleAvailable(battery))battery=Appearance.Value.BATTERY.initial;
-            boolean topBarSelected=battery==Appearance.BATTERY_TOP_STYLE||(battery==0&&NativeBatteryStyle.available()
+            boolean topBarSelected=battery==Appearance.BATTERY_TOP_STYLE||(battery==0&&NativeBatteryStyle.available(this)
                     &&NativeBatteryStyle.current(this)==NativeBatteryStyle.TOP_BAR.systemValue);
             topBar.setVisibility(topBarSelected&&RuntimeProfile.appearanceOptionAvailable(Appearance.Value.TOP_BAR_PERCENT)
                     ?View.VISIBLE:View.GONE);
@@ -393,21 +429,27 @@ public final class MainActivity extends Activity {
     }
     private boolean isDuoSelected(){
         return RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SIGNAL)
-                &&appearanceValue(Appearance.Value.SIGNAL)==Appearance.DUO_SIGNAL_STYLE;
+                &&Appearance.combinedSignal(appearanceValue(Appearance.Value.SIGNAL));
     }
     private void appearanceChoice(LinearLayout parent,Appearance.Value value){
-        String[] choices=appearanceChoices(value);
+        boolean battery=value==Appearance.Value.BATTERY;
+        boolean nativeBattery=battery&&NativeBatteryStyle.available(this);
+        String[] choices=appearanceChoices(value,nativeBattery);
         List<String> titles=new ArrayList<>();
         List<Integer> indices=new ArrayList<>();
-        boolean nativeBattery=value==Appearance.Value.BATTERY&&NativeBatteryStyle.available();
         NativeBatteryStyle[] systemStyles=nativeBattery?NativeBatteryStyle.values():null;
         for(int i=0;i<choices.length;i++)if(choices[i]!=null){
+            if(battery&&i==0)continue;
             titles.add(choices[i]);
             indices.add(i);
         }
         if(nativeBattery)for(NativeBatteryStyle style:systemStyles){
             titles.add(style.title);
             indices.add(-1-style.ordinal());
+        }
+        if(battery&&!nativeBattery){
+            titles.add(choices[0]);
+            indices.add(0);
         }
         LinearLayout row=vertical();
         row.setMinimumHeight(dp(56));row.setFocusable(true);row.setPadding(0,gap(6),0,gap(6));
@@ -425,16 +467,14 @@ public final class MainActivity extends Activity {
             }
             int stored=appearanceValue(value);
             String title=choices[stored];
-            if(nativeBattery){
-                if(stored==Appearance.BATTERY_TOP_STYLE)title=NativeBatteryStyle.TOP_BAR.title;
-                if(stored==0){
-                    int systemValue=NativeBatteryStyle.current(this);
-                    for(NativeBatteryStyle style:systemStyles)
-                        if(style.systemValue==systemValue){title=style.title;break;}
-                }
+            if(nativeBattery&&stored==0){
+                int systemValue=NativeBatteryStyle.current(this);
+                for(NativeBatteryStyle style:systemStyles)
+                    if(style.systemValue==systemValue){title=style.title;break;}
             }
-            if(value==Appearance.Value.BATTERY&&title==null){
-                current.setText((stored==0?"当前系统样式":"跟随系统（所选样式未匹配）")+"  ›");
+            if(battery&&title==null){
+                current.setText((stored==Appearance.BATTERY_TOP_STYLE&&nativeBattery?"顶部电量条":
+                        "当前电池样式（系统）")+"  ›");
                 return;
             }
             current.setText((title==null?value.display(stored)+"（与系统当前相同）":title)+"  ›");
@@ -442,8 +482,6 @@ public final class MainActivity extends Activity {
         row.setOnClickListener(v->{
             if(!available)return;
             int selected=appearanceValue(value);
-            if(nativeBattery&&selected==Appearance.BATTERY_TOP_STYLE)
-                selected=-1-NativeBatteryStyle.TOP_BAR.ordinal();
             if(nativeBattery&&selected==0){
                 int systemValue=NativeBatteryStyle.current(this);
                 for(NativeBatteryStyle style:systemStyles)
@@ -462,12 +500,13 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("取消",null).show();
         });
     }
-    private String[] appearanceChoices(Appearance.Value value){
+    private String[] appearanceChoices(Appearance.Value value,boolean nativeBattery){
         String[] options=value.choices.clone();
         if(value==Appearance.Value.BATTERY){
+            if(!nativeBattery)options[0]="当前电池样式（系统）";
             for(int mode=1;mode<options.length;mode++)
                 if(!RuntimeProfile.batteryStyleAvailable(mode))options[mode]=null;
-            if(NativeBatteryStyle.available()){
+            if(nativeBattery){
                 options[0]=null;
                 options[Appearance.BATTERY_TOP_STYLE]=null;
             }
@@ -593,13 +632,14 @@ public final class MainActivity extends Activity {
     private void saveAppearance(Appearance.Value value,int selected){
         if(appearanceValue(value)==selected)return;
         Settings.setAppearance(this,value,selected);
-        boolean topBarPercent=value==Appearance.Value.TOP_BAR_PERCENT;
-        boolean requested=topBarPercent&&Settings.requestAppearanceRefresh(this);
+        boolean live=value==Appearance.Value.TOP_BAR_PERCENT||value.name().startsWith("PILL_");
+        boolean requested=live&&Settings.requestAppearanceRefresh(this);
         refresh();
         long now=SystemClock.elapsedRealtime();
         if(now-lastSaveNotice>=2500){
             lastSaveNotice=now;
             String applied=value==Appearance.Value.HOME_SCALE?"已保存，重启系统桌面后生效"
+                    :Appearance.requiresUiRestart(value)&&selected!=value.initial?"已保存，点「重载系统界面」应用"
                     :requested?"已发送外观刷新请求":"已保存，点「重载系统界面」应用";
             Toast.makeText(this,Settings.remote==null?"已保存在本机，连接框架后同步":applied,Toast.LENGTH_SHORT).show();
         }

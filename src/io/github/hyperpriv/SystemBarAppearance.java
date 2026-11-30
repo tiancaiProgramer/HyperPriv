@@ -63,7 +63,7 @@ final class SystemBarAppearance {
 
     private void installBattery() {
         int style = hooks.value(Appearance.Value.BATTERY);
-        boolean standalone = hooks.value(SIGNAL) != Appearance.DUO_SIGNAL_STYLE;
+        boolean standalone = !Appearance.combinedSignal(hooks.value(SIGNAL));
         if (standalone && style < Appearance.BATTERY_RING_STYLE
                 && (style != 0 || hooks.custom(CHARGE_MARK)))
             hooks.register("status_battery", this::battery);
