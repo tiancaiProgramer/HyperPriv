@@ -8,9 +8,11 @@ final class Appearance {
     static final int BATTERY_RING_STYLE = 4;
     static final int BATTERY_TOP_STYLE = 5;
     static final int BATTERY_CUTOUT_STYLE = 6;
+    static final int SPLIT_SIGNAL_STYLE = 1;
     static final int DUO_SIGNAL_STYLE = 5;
-    static final int DUO_THICK_SIGNAL_STYLE = 6;
+    private static final int LEGACY_DUO_THICK_SIGNAL_STYLE = 6;
     static final int DUO_CAPSULE_SIGNAL_STYLE = 7;
+    static final int SPEED_TWO_ROWS = 1;
     static final int CLOCK_STATUS_END = 4;
     static final String SYSTEM_UI = "com.android.systemui";
     static final String HOME = "com.miui.home";
@@ -24,8 +26,7 @@ final class Appearance {
 
     enum Value {
         NOTIFICATIONS("自定义通知图标上限", 0, 9, 0, " 个"),
-        SIGNAL("移动信号样式", "跟随系统", "切分双排（细）", "切分双排（粗）",
-                null, null, "类 Duo 三合一（细线）", "类 Duo 三合一（粗线）", "Duo 胶囊"),
+        SIGNAL("移动信号样式", "跟随系统", "切分双排", null, null, null, "类 Duo 三合一", null, "Duo 胶囊"),
         SIGNAL_SIZE("信号图标大小", 75, 125, 100, "%"),
         SIGNAL_GAP("双排信号行距", 0, 4, 1, " dp"),
         SIGNAL_Y("信号图标上下微调", -3, 3, 0, " dp"),
@@ -61,7 +62,8 @@ final class Appearance {
         CUTOUT_RING_PERCENT("显示电量百分比", "关闭", "开启"),
         CUTOUT_RING_GAP("圆环离挖孔的距离", 0, 5, 0, " dp"),
         CUTOUT_RING_STROKE("圆环粗细", 1, 4, 2, " dp"),
-        PILL_NAV_HEIGHT("底部导航区域高度", 0, 40, 0, " dp");
+        PILL_NAV_HEIGHT("底部导航区域高度", 0, 40, 0, " dp"),
+        SIGNAL_BOLD("加粗信号样式", "关闭", "开启");
 
         static final Value[] ALL = values();
         final String key, label, unit;
@@ -86,8 +88,8 @@ final class Appearance {
         int normalize(int value) {
             // The appearance preview allowed 10–15; preserve those selections at the new cap.
             if (this == NOTIFICATIONS && value > max && value <= 15) return max;
-            // Both former dot styles now use the wider two-row bars; keep the Duo ID stable.
-            if (this == SIGNAL && (value == 3 || value == 4)) return 2;
+            if (this == SIGNAL && legacySignalBold(value))
+                return value == LEGACY_DUO_THICK_SIGNAL_STYLE ? DUO_SIGNAL_STYLE : SPLIT_SIGNAL_STYLE;
             if (this == BATTERY && value == LEGACY_BATTERY_FRAME_STYLE) return BATTERY_PERCENT_STYLE;
             if (this == PILL_NAV_HEIGHT && value > 0 && (value < 16 || value % 2 != 0)) return initial;
             // Keep the former centered position mapped to the system default.
@@ -125,16 +127,16 @@ final class Appearance {
     }
 
     static boolean combinedSignal(int mode) {
-        return mode == DUO_SIGNAL_STYLE || mode == DUO_THICK_SIGNAL_STYLE || mode == DUO_CAPSULE_SIGNAL_STYLE;
+        return mode == DUO_SIGNAL_STYLE || mode == LEGACY_DUO_THICK_SIGNAL_STYLE || mode == DUO_CAPSULE_SIGNAL_STYLE;
     }
 
-    static String signalBadge(int main, boolean mainVolte, int second, boolean secondVolte, boolean hideGeneration) {
-        if (hideGeneration) return mainVolte || secondVolte ? "v" : null;
-        if (main == 0) return second == 0 ? (mainVolte || secondVolte ? "v" : null) : second + (secondVolte ? "v" : "g");
-        String first = main + (mainVolte ? "v" : "g");
-        if (second == 0 || main == second && mainVolte == secondVolte) return first;
-        String last = second + (secondVolte ? "v" : "g");
-        return (mainVolte == secondVolte ? Integer.toString(main) : first) + "/" + last;
+    static boolean legacySignalBold(int mode) {
+        return (mode >= 2 && mode <= 4) || mode == LEGACY_DUO_THICK_SIGNAL_STYLE;
+    }
+
+    static String signalBadge(int generation, boolean volte) {
+        if (generation == 0) return volte ? "v" : null;
+        return generation + (volte ? "v" : "G");
     }
 
     static int homeScaleLimit(int original, int cellWidth) {

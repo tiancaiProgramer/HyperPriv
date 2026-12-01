@@ -33,7 +33,12 @@ final class Settings {
             editor.remove(clockPosition);
             removed++;
         }
-        if(legacyDuoEnabled(prefs))editor.putInt(Appearance.Value.SIGNAL.key,Appearance.DUO_SIGNAL_STYLE);
+        if(legacyDuoEnabled(prefs)||Appearance.legacySignalBold(rawAppearance(prefs,Appearance.Value.SIGNAL))){
+            editor.putInt(Appearance.Value.SIGNAL.key,appearance(prefs,Appearance.Value.SIGNAL));
+            if(!prefs.contains(Appearance.Value.SIGNAL_BOLD.key))
+                editor.putInt(Appearance.Value.SIGNAL_BOLD.key,appearance(prefs,Appearance.Value.SIGNAL_BOLD));
+            removed++;
+        }
         int battery=appearance(prefs,Appearance.Value.BATTERY);
         if(battery!=readAppearance(prefs,Appearance.Value.BATTERY))
             editor.putInt(Appearance.Value.BATTERY.key,battery);
@@ -99,6 +104,8 @@ final class Settings {
     }
     static int appearance(SharedPreferences preferences,Appearance.Value value,Context context){
         if(value==Appearance.Value.SIGNAL&&legacyDuoEnabled(preferences))return Appearance.DUO_SIGNAL_STYLE;
+        if(value==Appearance.Value.SIGNAL_BOLD&&!preferences.contains(value.key))
+            return !legacyDuoEnabled(preferences)&&Appearance.legacySignalBold(rawAppearance(preferences,Appearance.Value.SIGNAL))?1:0;
         int selected=readAppearance(preferences,value);
         if(value==Appearance.Value.BATTERY&&selected<Appearance.BATTERY_TOP_STYLE){
             if(legacyEnabled(preferences,LEGACY_CUTOUT_BATTERY))return Appearance.BATTERY_CUTOUT_STYLE;
@@ -115,7 +122,10 @@ final class Settings {
         catch(ClassCastException error){return false;}
     }
     private static int readAppearance(SharedPreferences prefs,Appearance.Value value){
-        try{return value.normalize(prefs.getInt(value.key,value.initial));}
+        return value.normalize(rawAppearance(prefs,value));
+    }
+    private static int rawAppearance(SharedPreferences prefs,Appearance.Value value){
+        try{return prefs.getInt(value.key,value.initial);}
         catch(ClassCastException error){return value.initial;}
     }
     private static boolean legacyDuoEnabled(SharedPreferences prefs){return legacyEnabled(prefs,LEGACY_DUO);}
@@ -124,8 +134,13 @@ final class Settings {
         catch(ClassCastException error){return false;}
     }
     static synchronized void setAppearance(Context context,Appearance.Value value,int selected){
-        SharedPreferences.Editor editor=local(context).edit().putInt(value.key,value.normalize(selected));
-        if(value==Appearance.Value.SIGNAL)editor.remove(LEGACY_DUO);
+        SharedPreferences own=local(context);
+        SharedPreferences.Editor editor=own.edit().putInt(value.key,value.normalize(selected));
+        if(value==Appearance.Value.SIGNAL){
+            editor.remove(LEGACY_DUO);
+            if(!own.contains(Appearance.Value.SIGNAL_BOLD.key))
+                editor.putInt(Appearance.Value.SIGNAL_BOLD.key,appearance(own,Appearance.Value.SIGNAL_BOLD));
+        }
         if(value==Appearance.Value.BATTERY)editor.remove(LEGACY_TOP_BATTERY).remove(LEGACY_CUTOUT_BATTERY);
         editor.commit();sync(context);
     }

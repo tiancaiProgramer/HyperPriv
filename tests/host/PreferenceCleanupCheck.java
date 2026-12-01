@@ -13,6 +13,7 @@ public final class PreferenceCleanupCheck {
         SharedPreferences prefs(){return (SharedPreferences)Proxy.newProxyInstance(getClass().getClassLoader(),new Class[]{SharedPreferences.class},(p,m,a)->{
             if(m.getName().equals("getAll"))return new HashMap<>(values);
             if(m.getName().equals("getInt"))return (Integer)values.getOrDefault(a[0],a[1]);
+            if(m.getName().equals("contains"))return values.containsKey(a[0]);
             if(m.getName().equals("edit")){
                 Set<String> removals=new HashSet<>();
                 Map<String,Integer> updates=new HashMap<>();
@@ -70,6 +71,24 @@ public final class PreferenceCleanupCheck {
                 &&duo.values.get(Appearance.Value.SIGNAL.key).equals(Appearance.DUO_SIGNAL_STYLE)
                 &&duo.values.get(Appearance.Value.NETWORK_ORDER.key).equals(2),
                 "legacy Duo migration must preserve the saved order");
+        for(int rawMode:new int[]{2,3,4,6}){
+            Store thick=new Store();
+            thick.values.put(Appearance.Value.SIGNAL.key,rawMode);
+            int expectedMode=rawMode==6?Appearance.DUO_SIGNAL_STYLE:Appearance.SPLIT_SIGNAL_STYLE;
+            require(Settings.appearance(thick.prefs(),Appearance.Value.SIGNAL)==expectedMode
+                    &&Settings.appearance(thick.prefs(),Appearance.Value.SIGNAL_BOLD)==1,
+                    "old thick preference must remain thick before cleanup");
+            require(Settings.cleanStoredKeys(thick.prefs(),true)&&Settings.cleanStoredKeys(thick.prefs(),true)
+                    &&thick.commits==1&&thick.values.get(Appearance.Value.SIGNAL.key).equals(expectedMode)
+                    &&thick.values.get(Appearance.Value.SIGNAL_BOLD.key).equals(1),
+                    "old style and weight should persist atomically without repeated writes");
+        }
+        Store explicit=new Store();
+        explicit.values.put(Appearance.Value.SIGNAL.key,6);
+        explicit.values.put(Appearance.Value.SIGNAL_BOLD.key,0);
+        require(Settings.cleanStoredKeys(explicit.prefs(),true)
+                &&Settings.appearance(explicit.prefs(),Appearance.Value.SIGNAL_BOLD)==0,
+                "a saved weight must take precedence over the legacy style");
         Store battery=new Store();
         battery.values.put(Appearance.Value.BATTERY.key,Appearance.BATTERY_RING_STYLE);
         battery.values.put("appearance_top_battery_bar",1);

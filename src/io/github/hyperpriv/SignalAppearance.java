@@ -255,17 +255,8 @@ final class SignalAppearance {
         return anchor != null && anchor.isAttachedToWindow() && anchor.getWidth() >= 8 ? anchor : null;
     }
 
-    private float centerX(View image, int[] location) {
+    private static float centerX(View image, int[] location) {
         image.getLocationOnScreen(location);
-        for (View parent = image; parent != null;
-                parent = parent.getParent() instanceof View ? (View) parent.getParent() : null) {
-            Icons icons = groups.get(parent);
-            if (icons != null) {
-                SignalGlyph glyph = icons.glyphs.get(image);
-                if (glyph != null) return location[0] + glyph.duoCenter(image.getWidth());
-                break;
-            }
-        }
         return location[0] + image.getWidth() / 2f;
     }
 
@@ -457,7 +448,7 @@ final class SignalAppearance {
         private final Set<View> currentGlyphs = Collections.newSetFromMap(new IdentityHashMap<>());
         private final Set<View> currentCollapsed = Collections.newSetFromMap(new IdentityHashMap<>());
         private WeakReference<View> duoAnchor;
-        private int duoTypeWidth;
+        private int duoAnchorWidth;
 
         Icons(ViewGroup group, Method subId, Method visible) {
             this.group = new WeakReference<>(group);
@@ -470,7 +461,7 @@ final class SignalAppearance {
         @Override public void onViewDetachedFromWindow(View view) {
             if (view.getViewTreeObserver().isAlive()) view.getViewTreeObserver().removeOnPreDrawListener(this);
             duoAnchor = null;
-            duoTypeWidth = 0;
+            duoAnchorWidth = 0;
             currentGlyphs.clear();
             currentCollapsed.clear();
             restoreUnused();
@@ -488,7 +479,7 @@ final class SignalAppearance {
             if (!hooks.active() || !(hooks.custom(SIGNAL) || hooks.custom(MOBILE_TYPE)
                     || hooks.custom(MOBILE_HD) || hooks.custom(MOBILE_ACTIVITY))) {
                 duoAnchor = null;
-                duoTypeWidth = 0;
+                duoAnchorWidth = 0;
                 restoreUnused();
                 restoreHidden();
                 return;
@@ -535,33 +526,37 @@ final class SignalAppearance {
             View nextDuoAnchor = null;
             if (duo && count <= 2) {
                 int mode = hooks.value(SIGNAL);
-                SignalGlyph.Style style = mode == Appearance.DUO_CAPSULE_SIGNAL_STYLE ? SignalGlyph.Style.CAPSULE
-                        : mode == Appearance.DUO_THICK_SIGNAL_STYLE ? SignalGlyph.Style.DUO_THICK : SignalGlyph.Style.DUO;
-                String label = null;
+                boolean bold = hooks.custom(SIGNAL_BOLD);
+                SignalGlyph.Style style;
+                if (mode == Appearance.DUO_CAPSULE_SIGNAL_STYLE)
+                    style = bold ? SignalGlyph.Style.CAPSULE_THICK : SignalGlyph.Style.CAPSULE;
+                else
+                    style = bold ? SignalGlyph.Style.DUO_THICK : SignalGlyph.Style.DUO;
                 boolean hideGeneration = hooks.custom(MOBILE_TYPE);
                 int main = hideGeneration ? 0 : networkGeneration(primary, primaryId);
                 int other = hideGeneration ? 0 : networkGeneration(secondary, secondaryId);
-                label = Appearance.signalBadge(main, showsVolte(primary), other, showsVolte(secondary), hideGeneration);
-                nextDuoAnchor = applyDuo(view, primary, wifi, first, firstLevel, secondLevel, style, label);
+                String label = Appearance.signalBadge(main, showsVolte(primary));
+                String secondaryLabel = Appearance.signalBadge(other, showsVolte(secondary));
+                if (secondary != null) secondLevel = Math.max(0, secondLevel);
+                nextDuoAnchor = applyDuo(view, primary, wifi, first, firstLevel, secondLevel, style, label, secondaryLabel);
             } else if (!duo && count == 2) {
                 applyMobileStyle(primary, secondary, first, firstLevel, secondLevel);
             }
             boolean anchorChanged = nextDuoAnchor != null && (duoAnchor == null || duoAnchor.get() != nextDuoAnchor);
-            int nextTypeWidth = nextDuoAnchor == null ? 0
-                    : glyphs.get(nextDuoAnchor).visibleTypeWidth(nextDuoAnchor.getWidth());
-            boolean typeWidthChanged = nextTypeWidth != duoTypeWidth;
-            duoTypeWidth = nextTypeWidth;
+            int nextWidth = nextDuoAnchor == null ? 0 : nextDuoAnchor.getWidth();
+            boolean anchorWidthChanged = nextWidth != duoAnchorWidth;
+            duoAnchorWidth = nextWidth;
             if (nextDuoAnchor == null) duoAnchor = null;
             else if (anchorChanged) duoAnchor = new WeakReference<>(nextDuoAnchor);
             restoreUnused();
             // A new transition bar may have been positioned before its first pre-draw.
-            if (nextDuoAnchor != null && (anchorChanged || typeWidthChanged)) refreshDuoTransition(nextDuoAnchor);
+            if (nextDuoAnchor != null && (anchorChanged || anchorWidthChanged)) refreshDuoTransition(nextDuoAnchor);
             currentGlyphs.clear();
             currentCollapsed.clear();
         }
 
         private View applyDuo(ViewGroup container, View primary, View wifi, ImageView first,
-                              int firstLevel, int secondLevel, SignalGlyph.Style style, String label) {
+                              int firstLevel, int secondLevel, SignalGlyph.Style style, String label, String secondaryLabel) {
             View battery = batteryMeter(container);
             if (batteryLevel < 0 || !canCollapse(battery)) return null;
 
@@ -580,8 +575,12 @@ final class SignalAppearance {
             }
             int color = sample(first).color;
             if (color == 0 || target == battery) color = batteryColor(battery);
+            View speed = style.capsule() ? bar.capsuleSpeedSource(container) : null;
+            if (!canCollapse(speed)) speed = null;
             if (!showGlyph(target, style, firstLevel, secondLevel, wifiLevel,
-                    batteryLevel, batteryCharging, color, label, quickCharging(battery))) return null;
+                    batteryLevel, batteryCharging, color, label, quickCharging(battery),
+                    secondaryLabel, bar.capsuleSpeed(speed))) return null;
+            collapse(speed);
 
             for (int i = 0; i < container.getChildCount(); i++) {
                 View icon = container.getChildAt(i);
@@ -621,12 +620,11 @@ final class SignalAppearance {
 
         private void applyMobileStyle(View primary, View secondary, ImageView first,
                                       int firstLevel, int secondLevel) {
-            int mode = hooks.value(SIGNAL);
-            if (mode == 0) return;
+            if (hooks.value(SIGNAL) != Appearance.SPLIT_SIGNAL_STYLE) return;
             if (primary == null || !canCollapse(secondary) || firstLevel < 0 || secondLevel < 0) return;
-            SignalGlyph.Style style = mode == 1 ? SignalGlyph.Style.SPLIT_THIN : SignalGlyph.Style.SPLIT_THICK;
+            SignalGlyph.Style style = hooks.custom(SIGNAL_BOLD) ? SignalGlyph.Style.SPLIT_THICK : SignalGlyph.Style.SPLIT_THIN;
             if (showGlyph(first, style, firstLevel, secondLevel, -1, -1,
-                    false, sample(first).color, null, false)) {
+                    false, sample(first).color, null, false, null, null)) {
                 collapse(secondary);
                 dualHit.run();
             }
@@ -650,7 +648,7 @@ final class SignalAppearance {
 
         private boolean showGlyph(View anchor, SignalGlyph.Style style, int first, int second,
                                   int wifi, int battery, boolean charging, int fallbackColor, String networkType,
-                                  boolean quickCharging) {
+                                  boolean quickCharging, String secondaryNetworkType, CapsuleSpeed capsuleSpeed) {
             if (!canDrawGlyph(anchor)) return false;
             SignalGlyph glyph = glyphs.get(anchor);
             if (glyph == null) {
@@ -678,12 +676,14 @@ final class SignalAppearance {
                 if (tint != null) color = tint.getColorForState(image.getDrawableState(), tint.getDefaultColor());
                 filter = image.getColorFilter();
             }
-            int duoWidth = Math.round(dp(anchor, style == SignalGlyph.Style.CAPSULE ? 38 : 24));
-            int typeWidth = networkType == null || style == SignalGlyph.Style.CAPSULE ? 0 : Math.round(dp(anchor, 11));
-            if (style.combined()) setGlyphWidth(anchor, glyph, duoWidth + typeWidth);
+            int duoWidth = Math.round(dp(anchor, style.capsule() ? 38 : 24));
+            int badgeSpace = style.capsule() || (networkType == null && secondaryNetworkType == null)
+                    ? 0 : Math.round(dp(anchor, 6));
+            if (style.combined()) setGlyphWidth(anchor, glyph, duoWidth + badgeSpace);
             glyph.update(style, first, second, wifi, battery, charging, color, filter, anchor.getWidth(),
                     anchor.getHeight(), hooks.value(SIGNAL_SIZE), dp(anchor, hooks.value(SIGNAL_GAP)),
-                    dp(anchor, hooks.value(SIGNAL_Y)), networkType, duoWidth, typeWidth, quickCharging);
+                    dp(anchor, hooks.value(SIGNAL_Y)), networkType, duoWidth, badgeSpace, quickCharging,
+                    secondaryNetworkType, capsuleSpeed);
             currentGlyphs.add(anchor);
             return true;
         }

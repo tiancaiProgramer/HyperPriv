@@ -110,6 +110,14 @@ final class SystemBarAppearance {
         return networkSpeed == null ? chain.proceed() : networkSpeed.layoutPhoneRow(row, iconSpacing, chain);
     }
 
+    View capsuleSpeedSource(ViewGroup row) {
+        return networkSpeed == null ? null : networkSpeed.capsuleSource(row);
+    }
+
+    CapsuleSpeed capsuleSpeed(View source) {
+        return source == null ? null : networkSpeed.capsuleSpeed(source);
+    }
+
     int cameraRingEdge(View host) {
         return cameraRingEdges.getOrDefault(host, 0);
     }

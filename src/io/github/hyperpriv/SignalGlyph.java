@@ -13,9 +13,10 @@ import android.graphics.drawable.Drawable;
 
 final class SignalGlyph extends Drawable {
     enum Style {
-        SPLIT_THIN, SPLIT_THICK, DUO, DUO_THICK, CAPSULE;
+        SPLIT_THIN, SPLIT_THICK, DUO, DUO_THICK, CAPSULE, CAPSULE_THICK;
 
-        boolean combined() { return this == DUO || this == DUO_THICK || this == CAPSULE; }
+        boolean combined() { return this == DUO || this == DUO_THICK || capsule(); }
+        boolean capsule() { return this == CAPSULE || this == CAPSULE_THICK; }
     }
 
     private static final Typeface PERCENT_FONT = Typeface.create("sans-serif-condensed", Typeface.BOLD);
@@ -30,8 +31,9 @@ final class SignalGlyph extends Drawable {
     private final PathMeasure capsuleMeasure = new PathMeasure();
     private Style style;
     private boolean charging, quickCharging;
-    private String percentage, networkType;
-    private int first, second, wifi, battery, color, size, duoWidth, typeWidth;
+    private String percentage, networkType, secondaryNetworkType;
+    private CapsuleSpeed capsuleSpeed;
+    private int first, second, wifi, battery, color, size, duoWidth, badgeSpace;
     private float gap, offset;
     private ColorFilter filter;
     int originalImageAlpha;
@@ -46,14 +48,16 @@ final class SignalGlyph extends Drawable {
     }
 
     void update(Style style, int first, int second, int wifi, int battery, boolean charging, int color, ColorFilter filter,
-                int width, int height, int size, float gap, float offset, String networkType, int duoWidth, int typeWidth,
-                boolean quickCharging) {
+                int width, int height, int size, float gap, float offset, String networkType, int duoWidth, int badgeSpace,
+                boolean quickCharging, String secondaryNetworkType, CapsuleSpeed capsuleSpeed) {
         if (this.style == style && this.first == first && this.second == second && this.wifi == wifi
                 && this.battery == battery && this.charging == charging && this.quickCharging == quickCharging && this.color == color
                 && this.filter == filter && this.size == size
                 && this.gap == gap && this.offset == offset
                 && java.util.Objects.equals(this.networkType, networkType)
-                && this.duoWidth == duoWidth && this.typeWidth == typeWidth
+                && java.util.Objects.equals(this.secondaryNetworkType, secondaryNetworkType)
+                && java.util.Objects.equals(this.capsuleSpeed, capsuleSpeed)
+                && this.duoWidth == duoWidth && this.badgeSpace == badgeSpace
                 && getBounds().width() == width && getBounds().height() == height) return;
         this.style = style;
         this.first = first;
@@ -69,17 +73,13 @@ final class SignalGlyph extends Drawable {
         this.gap = gap;
         this.offset = offset;
         this.networkType = networkType;
+        this.secondaryNetworkType = secondaryNetworkType;
+        this.capsuleSpeed = capsuleSpeed;
         this.duoWidth = duoWidth;
-        this.typeWidth = typeWidth;
+        this.badgeSpace = badgeSpace;
         setBounds(0, 0, width, height);
         invalidateSelf();
     }
-
-    int visibleTypeWidth(int width) {
-        return width >= duoWidth + typeWidth ? typeWidth : 0;
-    }
-
-    float duoCenter(int width) { return (width + visibleTypeWidth(width)) / 2f; }
 
     static int resourceLevel(String name, boolean wifi) {
         String prefix = wifi ? "stat_sys_wifi_signal_" : "stat_sys_signal_";
@@ -92,64 +92,38 @@ final class SignalGlyph extends Drawable {
     @Override public void draw(Canvas canvas) {
         if (style == null) return;
         int width = getBounds().width(), height = getBounds().height();
-        int badgeWidth = visibleTypeWidth(width);
-        float x = duoCenter(width), y = height / 2f;
-        int signalWidth = width - badgeWidth;
+        float x = width / 2f, y = height / 2f;
+        int signalWidth = width >= duoWidth + badgeSpace ? width - badgeSpace : width;
         float w = Math.min(signalWidth * .96f, signalWidth * size / 100f);
         float heightShare = style.combined() ? .90f : .66f;
         float h = Math.min(height * .90f, height * heightShare * size / 100f);
         if (w < 4 || h < 4) return;
         y += Math.max(-(height - h) / 2, Math.min((height - h) / 2, offset));
         paint.setColorFilter(filter);
-        if (style == Style.CAPSULE) {
+        if (style.capsule()) {
             drawCapsule(canvas, x, y, w, h);
         } else if (style.combined()) {
             drawDuo(canvas, x, y, w, h);
-            if (badgeWidth != 0) drawNetworkType(canvas, badgeWidth, y);
         } else {
             drawSplit(canvas, x, y, w, h);
         }
     }
 
-    private void drawNetworkType(Canvas canvas, int width, float y) {
-        drawStackedNetworkType(canvas, width, y, getBounds().height() * .28f);
-    }
-
-    private void drawStackedNetworkType(Canvas canvas, int width, float y, float maxSize) {
-        int slash = networkType.indexOf('/');
-        if (slash < 0) {
-            drawNetworkLabel(canvas, networkType, width / 2f, y, width * .78f, width * .88f);
-            return;
-        }
-        float size = Math.min(width * .69f, maxSize);
-        drawNetworkLabel(canvas, networkType.substring(0, slash), width * .40f, y - size * .63f, size, width * .76f);
-        drawNetworkLabel(canvas, networkType.substring(slash + 1), width * .60f, y + size * .63f, size, width * .76f);
-        typePaint.setStyle(Paint.Style.STROKE);
-        typePaint.setStrokeWidth(Math.max(1, size * (style == Style.DUO_THICK ? .17f : .11f)));
-        typePaint.setStrokeCap(Paint.Cap.ROUND);
-        canvas.drawLine(width * .41f, y + size * .22f, width * .59f, y - size * .22f, typePaint);
-    }
-
-    private void drawNetworkType(Canvas canvas, float x, float y, float textSize, float available) {
-        if (networkType.indexOf('/') >= 0) {
-            canvas.save();
-            canvas.translate(x - available / 2, 0);
-            drawStackedNetworkType(canvas, Math.round(available), y, textSize * .85f);
-            canvas.restore();
-            return;
-        }
-        drawNetworkLabel(canvas, networkType, x, y, textSize, available);
-    }
-
     private void drawNetworkLabel(Canvas canvas, String label, float x, float y, float textSize, float available) {
+        fitNetworkLabel(label, textSize, available);
+        canvas.drawText(label, x, y - (typePaint.ascent() + typePaint.descent()) / 2, typePaint);
+    }
+
+    private void fitNetworkLabel(String label, float textSize, float available) {
+        boolean boldCapsule = style == Style.CAPSULE_THICK;
         typePaint.setColor(color);
         typePaint.setColorFilter(filter);
-        typePaint.setStyle(style == Style.DUO_THICK ? Paint.Style.FILL_AND_STROKE : Paint.Style.FILL);
-        typePaint.setStrokeWidth(textSize * .035f);
+        typePaint.setStyle(style == Style.DUO_THICK || boldCapsule ? Paint.Style.FILL_AND_STROKE : Paint.Style.FILL);
+        typePaint.setStrokeWidth(textSize * (boldCapsule ? .052f : .035f));
+        if (boldCapsule) available = Math.max(1, available - typePaint.getStrokeWidth());
         typePaint.setTextSize(textSize);
         float textWidth = typePaint.measureText(label);
         if (textWidth > available) typePaint.setTextSize(textSize * available / textWidth);
-        canvas.drawText(label, x, y - (typePaint.ascent() + typePaint.descent()) / 2, typePaint);
     }
 
     private void drawSplit(Canvas canvas, float x, float y, float width, float height) {
@@ -174,11 +148,12 @@ final class SignalGlyph extends Drawable {
         float diameter = Math.min(width, height);
         float ringY = y + diameter * .009f;
         float radius = diameter * .407f;
-        float halfGap = charging ? 19 : second >= 0 ? 4.5f : 0;
+        boolean thick = style == Style.DUO_THICK;
+        float halfGap = charging ? 19 : second >= 0 ? (thick ? 12 : 9) : 0;
         int ringColor = ringColor();
         arc.set(x - radius, ringY - radius, x + radius, ringY + radius);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(diameter * (style == Style.DUO_THICK ? .126f : .078f));
+        paint.setStrokeWidth(diameter * (thick ? .126f : .078f));
         paint.setStrokeCap(Paint.Cap.BUTT);
         ink(ringColor, false);
         drawDuoArc(canvas, 150, 390, halfGap);
@@ -187,78 +162,178 @@ final class SignalGlyph extends Drawable {
         drawDuoCap(canvas, x, ringY, radius, 390);
 
         int firstLevel = Math.max(0, first);
-        float start = second < 0 ? 150 : 270 - firstLevel * 30;
-        float end = second < 0 ? 150 + firstLevel * 60 : 270 + second * 30;
+        boolean dualSim = second >= 0;
         ink(ringColor, true);
         paint.setStyle(Paint.Style.STROKE);
-        drawDuoArc(canvas, start, end, halfGap);
+        if (dualSim) {
+            drawDuoArc(canvas, 150, 150 + firstLevel * 30, halfGap);
+            drawDuoArc(canvas, 390 - second * 30, 390, halfGap);
+        } else {
+            drawDuoArc(canvas, 150, 150 + firstLevel * 60, halfGap);
+        }
         paint.setStyle(Paint.Style.FILL);
-        if (start == 150 && end > start) drawDuoCap(canvas, x, ringY, radius, 150);
-        if (end == 390) drawDuoCap(canvas, x, ringY, radius, 390);
-        if (charging) drawDuoBolt(canvas, x, ringY - radius, diameter * (style == Style.DUO_THICK ? 1.12f : 1));
+        if (firstLevel > 0) drawDuoCap(canvas, x, ringY, radius, 150);
+        if (dualSim ? second > 0 : firstLevel == 4) drawDuoCap(canvas, x, ringY, radius, 390);
+        if (charging) {
+            drawDuoBolt(canvas, x, ringY - radius, diameter * (thick ? 1.12f : 1));
+        } else if (second >= 0) {
+            drawDuoSeparator(canvas, x, ringY - radius, diameter * (thick ? .05f : .038f));
+        }
 
         paint.setColorFilter(filter);
         if (battery == 100) {
             ink(true);
-            canvas.drawCircle(x, ringY, diameter * (style == Style.DUO_THICK ? .218f : .188f), paint);
+            canvas.drawCircle(x, ringY, diameter * (thick ? .218f : .188f), paint);
         } else {
             drawDuoPercent(canvas, x, ringY + diameter * .018f, diameter);
         }
 
+        float bottom = ringY + diameter * .370f;
+        float dotRadius = diameter * (thick ? .064f : .049f);
         for (int i = 0; i < 4; i++) {
             ink(i < wifi);
-            canvas.drawCircle(x + (i - 1.5f) * diameter * .152f,
-                    ringY + diameter * .370f, diameter * (style == Style.DUO_THICK ? .064f : .049f), paint);
+            canvas.drawCircle(x + (i - 1.5f) * diameter * .152f, bottom, dotRadius, paint);
         }
+        drawDuoBadges(canvas, x, bottom, diameter, dotRadius);
+    }
+
+    private void drawDuoBadges(Canvas canvas, float x, float y, float diameter, float dotRadius) {
+        if (networkType == null && secondaryNetworkType == null) return;
+        float inner = diameter * .282f + dotRadius;
+        float outer = Math.min(diameter * .64f, getBounds().width() / 2f - diameter * .035f);
+        float available = outer - inner;
+        if (available < diameter * .19f) return;
+        float badgeOffset = (inner + outer) / 2;
+        float textSize = diameter * .26f;
+        if (networkType != null) drawNetworkLabel(canvas, networkType, x - badgeOffset, y, textSize, available);
+        if (secondaryNetworkType != null)
+            drawNetworkLabel(canvas, secondaryNetworkType, x + badgeOffset, y, textSize, available);
     }
 
     private int ringColor() {
         if (!charging) return color;
-        int luminance = Color.red(color) + 2 * Color.green(color) + Color.blue(color);
         paint.setColorFilter(null);
-        return (color & 0xff000000) | (luminance < 510 ? 0x168842 : 0x34c759);
+        int luminance = Color.red(color) + 2 * Color.green(color) + Color.blue(color);
+        int tint = quickCharging ? (luminance < 510 ? 0xb94d00 : 0xffa329)
+                : (luminance < 510 ? 0x168842 : 0x34c759);
+        return (color & 0xff000000) | tint;
     }
 
     private void drawCapsule(Canvas canvas, float x, float y, float width, float height) {
-        float span = width * .46f, radius = Math.min(height * .34f, span * .67f);
-        float chargeGap = charging ? radius * .39f : 0;
+        boolean bold = style == Style.CAPSULE_THICK;
+        float span = width * .46f, radius = Math.min(height * .36f, span * .67f);
+        if (bold) span -= radius * .035f;
+        float gap = charging ? radius * .48f : radius * .29f;
+        if (bold) gap += radius * .065f;
         float left = x - span + radius, right = x + span - radius;
-        float dotsEdge = Math.min(radius * .92f, left < x ? x - left : 0);
         int outline = ringColor();
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(radius * .19f);
+        paint.setStrokeWidth(radius * (bold ? .26f : .19f));
         paint.setStrokeCap(Paint.Cap.ROUND);
-        drawCapsuleSide(canvas, x - chargeGap, y, left, radius, x - dotsEdge, -1, first, outline);
-        drawCapsuleSide(canvas, x + chargeGap, y, right, radius, x + dotsEdge, 1, second < 0 ? first : second, outline);
+        if (second >= 0) {
+            drawCapsuleSide(canvas, x - gap, y, left, radius, -1, first, outline);
+            drawCapsuleSide(canvas, x + gap, y, right, radius, 1, second, outline);
+        } else {
+            capsuleSide.rewind();
+            arc.set(left - radius, y - radius, left + radius, y + radius);
+            capsuleSide.arcTo(arc, 140, 130, true);
+            arc.set(right - radius, y - radius, right + radius, y + radius);
+            capsuleSide.arcTo(arc, -90, 130, false);
+            int save = canvas.save();
+            if (charging) canvas.clipOutRect(x - gap, y - radius * 1.2f, x + gap, y - radius * .8f);
+            drawCapsuleTrack(canvas, first, outline, true);
+            canvas.restoreToCount(save);
+        }
         paint.setStyle(Paint.Style.FILL);
         if (charging) {
             ink(outline, true);
-            drawDuoBolt(canvas, x, y - radius, radius * 2);
+            if (bold) {
+                paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                paint.setStrokeWidth(radius * .045f);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+            }
+            drawDuoBolt(canvas, x, y - radius, radius * 2.5f);
+            paint.setStyle(Paint.Style.FILL);
+        } else if (second >= 0) {
+            drawDuoSeparator(canvas, x, y - radius, radius * (bold ? .125f : .105f));
         }
         paint.setColorFilter(filter);
-        if (networkType != null) drawNetworkType(canvas, x - span * .45f, y, radius * .88f, span * .79f);
-        drawDuoPercent(canvas, networkType == null ? x : x + span * .46f, y, radius * 2.45f);
+        drawDuoPercent(canvas, x + span * .46f, y, radius * 2.45f);
+        if (capsuleSpeed != null) {
+            if (capsuleSpeed.upload != null) {
+                drawCapsuleDirections(canvas, x, y, span, radius);
+            } else {
+                float speedX = x - span * .37f;
+                drawNetworkLabel(canvas, capsuleSpeed.number, speedX, y - radius * .23f, radius * 1.04f, span * .72f);
+                drawNetworkLabel(canvas, capsuleSpeed.unit, speedX, y + radius * .44f, radius * .65f, span * .72f);
+            }
+        }
+        boolean twoRows = capsuleSpeed != null && capsuleSpeed.upload != null;
+        float bottom = y + radius * (twoRows ? .93f : .84f);
+        if (networkType != null)
+            drawNetworkLabel(canvas, networkType, x - span * .65f, bottom, radius * .48f, span * .42f);
+        if (secondaryNetworkType != null)
+            drawNetworkLabel(canvas, secondaryNetworkType, x + span * .65f, bottom, radius * .48f, span * .42f);
         for (int i = 0; i < 4; i++) {
             ink(i < wifi);
-            canvas.drawCircle(x + (i - 1.5f) * dotsEdge * .48f, y + radius, radius * .13f, paint);
+            canvas.drawCircle(x + (i - 1.5f) * span * .18f, bottom, radius * (bold ? .125f : .105f), paint);
         }
     }
 
+    private void drawCapsuleDirections(Canvas canvas, float x, float y, float span, float radius) {
+        float upY = y - radius * .22f, downY = y + radius * .48f;
+        if (style == Style.CAPSULE_THICK) {
+            // The left arc curves inward near the upload row. Reserve space based on its radius.
+            drawCapsuleLabelInSlot(canvas, capsuleSpeed.upload, x - span + radius * .62f, x - span * .30f,
+                    upY, radius * .79f);
+            drawCapsuleLabelInSlot(canvas, capsuleSpeed.unit, x - span + radius * .34f, x - span * .55f,
+                    downY, radius * .47f);
+        } else {
+            drawCapsuleLabel(canvas, capsuleSpeed.upload, x - span * .58f, upY, radius * .79f, span * .49f);
+            drawCapsuleLabel(canvas, capsuleSpeed.unit, x - span * .70f, downY, radius * .47f, span * .23f);
+        }
+        if (capsuleSpeed.uploadPrefix != null)
+            drawCapsuleLabel(canvas, capsuleSpeed.uploadPrefix, x - span * .20f, upY, radius * .43f, span * .13f);
+        drawCapsuleLabel(canvas, capsuleSpeed.number, x - span * .29f, downY, radius * .79f, span * .48f);
+        drawCapsuleLabel(canvas, "↑", x + span * .02f, upY, radius * .51f, span * .15f);
+        drawCapsuleLabel(canvas, "↓", x + span * .02f, downY, radius * .51f, span * .15f);
+    }
+
+    private void drawCapsuleLabelInSlot(Canvas canvas, String label, float left, float right,
+                                       float baseline, float size) {
+        drawCapsuleLabel(canvas, label, (left + right) / 2, baseline, size, right - left);
+    }
+
+    private void drawCapsuleLabel(Canvas canvas, String label, float x, float baseline, float size, float available) {
+        fitNetworkLabel(label, size, available);
+        canvas.drawText(label, x, baseline, typePaint);
+    }
+
     private void drawCapsuleSide(Canvas canvas, float start, float y, float center, float radius,
-                                 float end, int direction, int strength, int outline) {
+                                 int direction, int strength, int outline) {
         capsuleSide.rewind();
         capsuleSide.moveTo(start, y - radius);
         capsuleSide.lineTo(center, y - radius);
         arc.set(center - radius, y - radius, center + radius, y + radius);
-        capsuleSide.arcTo(arc, -90, direction * 180, false);
-        capsuleSide.lineTo(end, y + radius);
+        capsuleSide.arcTo(arc, -90, direction * 130, false);
+        drawCapsuleTrack(canvas, strength, outline, false);
+    }
+
+    private void drawCapsuleTrack(Canvas canvas, int strength, int outline, boolean fromStart) {
+        if (strength >= 4) {
+            ink(outline, true);
+            canvas.drawPath(capsuleSide, paint);
+            return;
+        }
         ink(outline, false);
         canvas.drawPath(capsuleSide, paint);
         if (strength <= 0) return;
         capsuleMeasure.setPath(capsuleSide, false);
         float length = capsuleMeasure.getLength();
         capsuleProgress.rewind();
-        if (capsuleMeasure.getSegment(length * (1 - strength / 4f), length, capsuleProgress, true)) {
+        float lit = length * strength / 4f;
+        if (capsuleMeasure.getSegment(fromStart ? 0 : length - lit, fromStart ? lit : length,
+                capsuleProgress, true)) {
             ink(outline, true);
             canvas.drawPath(capsuleProgress, paint);
         }
@@ -282,11 +357,12 @@ final class SignalGlyph extends Drawable {
                 y + radius * (float) Math.sin(radians), paint.getStrokeWidth() / 2, paint);
     }
 
+    private void drawDuoSeparator(Canvas canvas, float x, float y, float radius) {
+        ink(first > 0 || second > 0);
+        canvas.drawCircle(x, y, radius, paint);
+    }
+
     private void drawDuoBolt(Canvas canvas, float x, float y, float diameter) {
-        if (quickCharging) {
-            ChargeGlyph.drawQuick(canvas, bolt, paint, x, y, diameter * .25f);
-            return;
-        }
         bolt.reset();
         bolt.moveTo(x + diameter * .047f, y - diameter * .099f);
         bolt.lineTo(x - diameter * .090f, y + diameter * .012f);
@@ -299,14 +375,16 @@ final class SignalGlyph extends Drawable {
     }
 
     private void drawDuoPercent(Canvas canvas, float x, float y, float diameter) {
+        boolean boldCapsule = style == Style.CAPSULE_THICK;
         percentPaint.setColor(color);
         percentPaint.setColorFilter(filter);
-        percentPaint.setStyle(style == Style.DUO_THICK ? Paint.Style.FILL_AND_STROKE : Paint.Style.FILL);
-        percentPaint.setStrokeWidth(diameter * .018f);
+        percentPaint.setStyle(style == Style.DUO_THICK || boldCapsule ? Paint.Style.FILL_AND_STROKE : Paint.Style.FILL);
+        percentPaint.setStrokeWidth(diameter * (boldCapsule ? .024f : .018f));
         float size = diameter * .44f;
         percentPaint.setTextSize(size);
         float maxTextWidth = Math.max(percentPaint.measureText("88"), percentPaint.measureText(percentage));
         float available = diameter * .58f;
+        if (boldCapsule) available -= percentPaint.getStrokeWidth();
         if (maxTextWidth > available) percentPaint.setTextSize(size * available / maxTextWidth);
         percentPaint.getFontMetrics(percentMetrics);
         canvas.drawText(percentage, x, y - (percentMetrics.ascent + percentMetrics.descent) / 2, percentPaint);

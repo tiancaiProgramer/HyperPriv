@@ -72,7 +72,7 @@ final class AppearanceSupport {
         static StatusPart forValue(Appearance.Value value) {
             switch (value) {
                 case NOTIFICATIONS: return NOTIFICATION_LIMIT;
-                case SIGNAL: case SIGNAL_SIZE: case SIGNAL_GAP: case SIGNAL_Y:
+                case SIGNAL: case SIGNAL_SIZE: case SIGNAL_GAP: case SIGNAL_Y: case SIGNAL_BOLD:
                 case MOBILE_TYPE: case MOBILE_HD: case MOBILE_ACTIVITY: return MOBILE_INDICATORS;
                 case NETWORK_ORDER: return NETWORK_ORDER;
                 case CHARGE_MARK: return BATTERY_STYLE;

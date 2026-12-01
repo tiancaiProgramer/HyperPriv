@@ -13,14 +13,27 @@ public final class CorePolicyCheck {
                 &&Appearance.pillTop(170,5,200,Appearance.Value.PILL_Y.max,1)==145
                 &&Appearance.pillTop(195,5,200,-12,2)==195,
                 "pill edge settings must use the current frame and keep the handle inside it");
-        require("5v".equals(Appearance.signalBadge(5,true,5,true,false))
-                &&"4/5v".equals(Appearance.signalBadge(4,true,5,true,false))
-                &&"5/4v".equals(Appearance.signalBadge(5,true,4,true,false))
-                &&"5g".equals(Appearance.signalBadge(5,false,0,false,false))
-                &&"4v/5g".equals(Appearance.signalBadge(4,true,5,false,false))
-                &&"v".equals(Appearance.signalBadge(4,true,5,false,true))
-                &&Appearance.signalBadge(4,false,5,false,true)==null,
-                "combined SIM badge preserves primary order, deduplicates identical cards and hides generations");
+        require("5v".equals(Appearance.signalBadge(5,true))
+                &&"4v".equals(Appearance.signalBadge(4,true))
+                &&"5G".equals(Appearance.signalBadge(5,false))
+                &&"4G".equals(Appearance.signalBadge(4,false))
+                &&"v".equals(Appearance.signalBadge(0,true))
+                &&Appearance.signalBadge(0,false)==null,
+                "each SIM gets its own generation and VoLTE badge");
+        java.util.Locale english=java.util.Locale.US;
+        CapsuleSpeed shared=CapsuleSpeed.directions(12*1024,128*1024,false,english);
+        CapsuleSpeed mixed=CapsuleSpeed.directions(128*1024,8.4*1024*1024,false,english);
+        CapsuleSpeed bits=CapsuleSpeed.directions(250,250_000,true,english);
+        CapsuleSpeed edge=CapsuleSpeed.directions(0,999.5*1024,false,english);
+        require("12".equals(shared.upload)&&"128".equals(shared.number)&&"k".equals(shared.unit)
+                &&shared.uploadPrefix==null
+                &&"128".equals(mixed.upload)&&"k".equals(mixed.uploadPrefix)
+                &&"8.4".equals(mixed.number)&&"m".equals(mixed.unit)
+                &&"1.0".equals(edge.number)&&"0".equals(edge.upload)&&"m".equals(edge.unit)
+                &&"2.0".equals(bits.upload)&&"k".equals(bits.uploadPrefix)&&"mb".equals(bits.unit)
+                &&"KB/s".equals(CapsuleSpeed.total(new String[]{"128","KB/s"}).unit)
+                &&"Mb/s".equals(CapsuleSpeed.total(new String[]{"2.0","Mb/s"}).unit),
+                "capsule directions retain independent units, cap the digit count and share matching prefixes");
         require(Appearance.Value.PILL_NAV_HEIGHT.normalize(0)==0
                 &&Appearance.Value.PILL_NAV_HEIGHT.normalize(16)==16
                 &&Appearance.Value.PILL_NAV_HEIGHT.normalize(40)==40
@@ -62,10 +75,13 @@ public final class CorePolicyCheck {
                 &&Appearance.Value.NOTIFICATIONS.normalize(10)==9&&Appearance.Value.NOTIFICATIONS.normalize(15)==9
                 &&Appearance.Value.NOTIFICATIONS.normalize(16)==0,
                 "notification custom range");
-        require(Appearance.Value.SIGNAL.normalize(3)==2&&Appearance.Value.SIGNAL.normalize(4)==2
-                &&Appearance.Value.SIGNAL.choices[3]==null&&Appearance.Value.SIGNAL.choices[4]==null
-                &&Appearance.Value.SIGNAL.normalize(Appearance.DUO_SIGNAL_STYLE)==Appearance.DUO_SIGNAL_STYLE,
-                "removed dual-dot styles migrate to thick split bars and preserve Duo");
+        require(Appearance.Value.SIGNAL.normalize(2)==Appearance.SPLIT_SIGNAL_STYLE
+                &&Appearance.Value.SIGNAL.normalize(3)==Appearance.SPLIT_SIGNAL_STYLE
+                &&Appearance.Value.SIGNAL.normalize(4)==Appearance.SPLIT_SIGNAL_STYLE
+                &&Appearance.Value.SIGNAL.normalize(6)==Appearance.DUO_SIGNAL_STYLE
+                &&java.util.Arrays.stream(Appearance.Value.SIGNAL.choices).filter(java.util.Objects::nonNull).count()==4
+                &&Appearance.Value.SIGNAL_BOLD.initial==0,
+                "one system mode and three custom styles share a separate, default-off weight");
         require(Appearance.Value.BATTERY.choices[Appearance.LEGACY_BATTERY_FRAME_STYLE]==null
                 &&Appearance.Value.BATTERY.normalize(Appearance.LEGACY_BATTERY_FRAME_STYLE)==Appearance.BATTERY_PERCENT_STYLE
                 &&Appearance.migrateBatteryFrameStyle(1)==Appearance.BATTERY_PERCENT_STYLE

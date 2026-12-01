@@ -286,9 +286,21 @@ public final class MainActivity extends Activity {
                 LinearLayout speed=information(values,"appearance_speed_options","实时网速");
                 if(!systemSetting(speed,"显示实时网速",nativeStatusIcons("setting_network_speed")))
                     label(speed,"需先在系统的状态栏设置中开启实时网速。",12,MUTED,false);
-                appearanceOptions(speed,
-                        Appearance.Value.SUCCESSION,Appearance.Value.SPEED_UNIT,Appearance.Value.SPEED_THRESHOLD,
-                        Appearance.Value.SPEED_SIZE,Appearance.Value.SPEED_GAP);
+                LinearLayout speedStyle=vertical();speed.addView(speedStyle);
+                appearanceOptions(speedStyle,Appearance.Value.SUCCESSION);
+                LinearLayout capsuleSpeedStyle=vertical();speed.addView(capsuleSpeedStyle);
+                if(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SUCCESSION))
+                    appearanceChoice(capsuleSpeedStyle,Appearance.Value.SUCCESSION,
+                            new String[]{"合计网速（跟随系统）","上传和下载分两行",null});
+                appearanceOptions(speed,Appearance.Value.SPEED_UNIT,Appearance.Value.SPEED_THRESHOLD);
+                LinearLayout speedLayout=vertical();speed.addView(speedLayout);
+                appearanceOptions(speedLayout,Appearance.Value.SPEED_SIZE,Appearance.Value.SPEED_GAP);
+                refreshers.add(()->{
+                    boolean capsule=isCapsuleSpeedSelected();
+                    capsuleSpeedStyle.setVisibility(capsule?View.VISIBLE:View.GONE);
+                    speedStyle.setVisibility(capsule?View.GONE:View.VISIBLE);
+                    speedLayout.setVisibility(capsule?View.GONE:View.VISIBLE);
+                });
                 LinearLayout spacing=information(values,"appearance_layout_options","布局微调");
                 appearanceOptions(spacing,
                         Appearance.Value.START_MARGIN,Appearance.Value.END_MARGIN,Appearance.Value.ICON_GAP);
@@ -335,7 +347,7 @@ public final class MainActivity extends Activity {
         appearanceOptions(group,Appearance.Value.SIGNAL);
         LinearLayout signalTuning=vertical();
         group.addView(signalTuning);
-        appearanceOptions(signalTuning,Appearance.Value.SIGNAL_SIZE,Appearance.Value.SIGNAL_Y);
+        appearanceOptions(signalTuning,Appearance.Value.SIGNAL_BOLD,Appearance.Value.SIGNAL_SIZE,Appearance.Value.SIGNAL_Y);
         LinearLayout signalGap=vertical();
         signalTuning.addView(signalGap);
         appearanceOptions(signalGap,Appearance.Value.SIGNAL_GAP);
@@ -431,10 +443,18 @@ public final class MainActivity extends Activity {
         return RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SIGNAL)
                 &&Appearance.combinedSignal(appearanceValue(Appearance.Value.SIGNAL));
     }
+    private boolean isCapsuleSpeedSelected(){
+        return RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SIGNAL)
+                &&appearanceValue(Appearance.Value.SIGNAL)==Appearance.DUO_CAPSULE_SIGNAL_STYLE
+                &&RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SUCCESSION);
+    }
     private void appearanceChoice(LinearLayout parent,Appearance.Value value){
+        appearanceChoice(parent,value,null);
+    }
+    private void appearanceChoice(LinearLayout parent,Appearance.Value value,String[] customChoices){
         boolean battery=value==Appearance.Value.BATTERY;
         boolean nativeBattery=battery&&NativeBatteryStyle.available(this);
-        String[] choices=appearanceChoices(value,nativeBattery);
+        String[] choices=customChoices==null?appearanceChoices(value,nativeBattery):customChoices;
         List<String> titles=new ArrayList<>();
         List<Integer> indices=new ArrayList<>();
         NativeBatteryStyle[] systemStyles=nativeBattery?NativeBatteryStyle.values():null;
@@ -466,6 +486,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             int stored=appearanceValue(value);
+            if(value==Appearance.Value.SUCCESSION&&choices[stored]==null)stored=0;
             String title=choices[stored];
             if(nativeBattery&&stored==0){
                 int systemValue=NativeBatteryStyle.current(this);
@@ -482,6 +503,7 @@ public final class MainActivity extends Activity {
         row.setOnClickListener(v->{
             if(!available)return;
             int selected=appearanceValue(value);
+            if(value==Appearance.Value.SUCCESSION&&choices[selected]==null)selected=0;
             if(nativeBattery&&selected==0){
                 int systemValue=NativeBatteryStyle.current(this);
                 for(NativeBatteryStyle style:systemStyles)
@@ -632,7 +654,8 @@ public final class MainActivity extends Activity {
     private void saveAppearance(Appearance.Value value,int selected){
         if(appearanceValue(value)==selected)return;
         Settings.setAppearance(this,value,selected);
-        boolean live=value==Appearance.Value.TOP_BAR_PERCENT||value.name().startsWith("PILL_");
+        boolean live=value==Appearance.Value.TOP_BAR_PERCENT||value==Appearance.Value.SIGNAL_BOLD||value.name().startsWith("PILL_")
+                ||(value==Appearance.Value.SUCCESSION&&isCapsuleSpeedSelected());
         boolean requested=live&&Settings.requestAppearanceRefresh(this);
         refresh();
         long now=SystemClock.elapsedRealtime();

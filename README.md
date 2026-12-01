@@ -26,4 +26,4 @@
 
 源码、资源和测试位于项目根目录，公开依赖见 `dependencies/libxposed`。不包含主题破解或 eSIM Hook；SIM 安全保护功能保留。源码包不包含签名密钥或设备原 APK。历史验证文档保留各自原始版本范围。AGPL-3.0-only，保留第三方许可声明。
 
-0.4.8 测试版（95）新增三合一粗线、Duo 胶囊和底部导航区域高度。下载和验证范围见 [0.4.8 测试版（95）](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.8-test95)。
+0.4.8 测试版（106）更新 Duo 胶囊网速、信号样式和充电显示。下载和验证范围见 [0.4.8 测试版（106）](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.8-test106)。
