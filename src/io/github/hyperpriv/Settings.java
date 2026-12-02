@@ -151,8 +151,9 @@ final class Settings {
         java.util.List<String> current=scopes;if(current==null)return "作用域状态待框架确认";
         java.util.ArrayList<String> missing=new java.util.ArrayList<>();
         for(UiCatalog.Component component:UiCatalog.COMPONENTS){
-            if((component.pkg.equals(Appearance.HOME)||component.pkg.equals(Appearance.CAMERA))
-                    &&(remote==null||!remote.getBoolean(component.pkg.equals(Appearance.HOME)?Appearance.ICONS:Appearance.WATERMARK,false)))continue;
+            if(component.pkg.equals(Appearance.HOME)&&(remote==null||(!remote.getBoolean(Appearance.ICONS,false)
+                    &&!remote.getBoolean(Appearance.RECENTS_MEMORY,false))))continue;
+            if(component.pkg.equals(Appearance.CAMERA)&&(remote==null||!remote.getBoolean(Appearance.WATERMARK,false)))continue;
             if(!RuntimeProfile.state().needsScope(component.pkg))continue;
             boolean present=current.contains(component.pkg)||(component.pkg.equals("android")&&current.contains("system"));
             if(!present)missing.add(component.title);

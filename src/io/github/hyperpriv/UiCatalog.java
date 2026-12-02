@@ -52,10 +52,11 @@ final class UiCatalog {
             new Section("performance","性能云控",null,"power_cloud","joyose_cloud"),
             new Section("screen","屏幕与锁屏",null,"thermal_fps","never_sleep","framework_capture","framework_password_timeout","hdmi_auto_confirm"),
             new Section("keys","按键与快捷动作",null,"key_actions")),
-        new Group("appearance","外观与个性化","状态栏、桌面图标、手势小白条和相机水印。",
+        new Group("appearance","外观与个性化","状态栏、手势小白条、系统桌面和相机水印。",
             new Section("status_bar","状态栏自定义",null,Appearance.STATUS),
             new Section("gesture_handle","小白条自定义",null,Appearance.GESTURE),
-            new Section("other_appearance","其他外观",null,Appearance.ICONS,Appearance.WATERMARK))
+            new Section("home","系统桌面",null,Appearance.ICONS,Appearance.RECENTS_MEMORY),
+            new Section("other_appearance","相机",null,Appearance.WATERMARK))
     };
     static String target(String key){
         String appearance=Appearance.target(key);if(appearance!=null)return appearance;
@@ -78,6 +79,7 @@ final class UiCatalog {
         switch(key){
             case Appearance.STATUS:return "启用状态栏自定义";
             case Appearance.GESTURE:return "启用小白条自定义";
+            case Appearance.RECENTS_MEMORY:return "最近任务显示真实内存";
             case Appearance.ICONS:return "桌面图标缩放";
             case Appearance.WATERMARK:return "保留相机节日和限定水印";
             case "key_actions":return "启用自定义按键";

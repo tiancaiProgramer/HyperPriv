@@ -150,6 +150,10 @@ public final class MainActivity extends Activity {
             if(pkg.equals(Appearance.CAMERA)||pkg.equals(Appearance.HOME)){
                 String key=pkg.equals(Appearance.CAMERA)?Appearance.WATERMARK:Appearance.ICONS;
                 AppearanceSupport.Match match=RuntimeProfile.appearanceMatch(key);
+                if(pkg.equals(Appearance.HOME)){
+                    AppearanceSupport.Match memory=RuntimeProfile.appearanceMatch(Appearance.RECENTS_MEMORY);
+                    if(memory==AppearanceSupport.Match.EXACT||match==AppearanceSupport.Match.NONE)match=memory;
+                }
                 String status=match==AppearanceSupport.Match.EXACT?"已核对入口":
                         match==AppearanceSupport.Match.COMPATIBLE?(compatibility?"实验兼容 · 已匹配入口":"需开启实验兼容模式"):
                         "当前构建未匹配";
@@ -222,6 +226,7 @@ public final class MainActivity extends Activity {
             LinearLayout options=information(box,"section_"+spec.id+"_"+section.id,section.title);
             if(spec.id.equals("appearance")){
                 for(String key:section.keys)appearanceSettings(options,key);
+                if(section.id.equals("home"))appearanceReloadButton(options,AppearanceReload.Target.HOME);
                 continue;
             }
             if(section.id.equals("core")){coreSettings(options);continue;}
@@ -263,13 +268,15 @@ public final class MainActivity extends Activity {
             switch(key){
                 case Appearance.WATERMARK: note="在相机中正常下载，HyperPriv 自动保留已下载完整的限定水印。设置后重新打开相机。";break;
                 case Appearance.ICONS: note="上限按当前屏幕的桌面网格计算。首次使用先回到桌面，保存后重启系统桌面。";break;
-                case Appearance.GESTURE: note="需在系统设置中显示手势提示线。保存后点「重载系统界面」。";break;
+                case Appearance.GESTURE: note="需在系统设置中显示手势提示线。位置调整随保存生效；若未刷新，可点「重载系统界面」。";break;
                 default: note="勾选系统界面作用域，保存后点「重载系统界面」。";
             }
         }
+        if(key.equals(Appearance.RECENTS_MEMORY)&&available)
+            note=(match==AppearanceSupport.Match.COMPATIBLE?"实验兼容 · ":"")+"在桌面设置开启「显示内存信息」，再重启系统桌面。最近任务按 GiB 显示可用内存和系统可用的物理内存总量，排除内存扩展。";
         toggle(box,UiCatalog.label(key),key,note,available);
         if(!available)return;
-        if(key.equals(Appearance.ICONS))appearanceReloadButton(box,AppearanceReload.Target.HOME);
+        if(key.equals(Appearance.RECENTS_MEMORY))return;
         LinearLayout values=vertical();box.addView(values);
         refreshers.add(()->values.setVisibility(selected(key)?View.VISIBLE:View.GONE));
         switch(key){
@@ -286,28 +293,17 @@ public final class MainActivity extends Activity {
                 LinearLayout speed=information(values,"appearance_speed_options","实时网速");
                 if(!systemSetting(speed,"显示实时网速",nativeStatusIcons("setting_network_speed")))
                     label(speed,"需先在系统的状态栏设置中开启实时网速。",12,MUTED,false);
-                LinearLayout speedStyle=vertical();speed.addView(speedStyle);
-                appearanceOptions(speedStyle,Appearance.Value.SUCCESSION);
-                LinearLayout capsuleSpeedStyle=vertical();speed.addView(capsuleSpeedStyle);
-                if(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SUCCESSION))
-                    appearanceChoice(capsuleSpeedStyle,Appearance.Value.SUCCESSION,
-                            new String[]{"合计网速（跟随系统）","上传和下载分两行",null});
-                appearanceOptions(speed,Appearance.Value.SPEED_UNIT,Appearance.Value.SPEED_THRESHOLD);
-                LinearLayout speedLayout=vertical();speed.addView(speedLayout);
-                appearanceOptions(speedLayout,Appearance.Value.SPEED_SIZE,Appearance.Value.SPEED_GAP);
-                refreshers.add(()->{
-                    boolean capsule=isCapsuleSpeedSelected();
-                    capsuleSpeedStyle.setVisibility(capsule?View.VISIBLE:View.GONE);
-                    speedStyle.setVisibility(capsule?View.GONE:View.VISIBLE);
-                    speedLayout.setVisibility(capsule?View.GONE:View.VISIBLE);
-                });
+                appearanceOptions(speed,Appearance.Value.SUCCESSION,Appearance.Value.SPEED_UNIT,
+                        Appearance.Value.SPEED_THRESHOLD,Appearance.Value.SPEED_SIZE,Appearance.Value.SPEED_GAP);
                 LinearLayout spacing=information(values,"appearance_layout_options","布局微调");
                 appearanceOptions(spacing,
                         Appearance.Value.START_MARGIN,Appearance.Value.END_MARGIN,Appearance.Value.ICON_GAP);
                 break;
             case Appearance.ICONS: appearanceOptions(values,Appearance.Value.HOME_SCALE);break;
             case Appearance.GESTURE:
-                appearanceOptions(values,Appearance.Value.PILL_NAV_HEIGHT);
+                label(values,RuntimeProfile.navigationRegionAvailable()
+                        ?"小白条上移时底部留白增加，下移时减少。"
+                        :"当前系统仅支持调整小白条位置。",12,MUTED,false);
                 appearanceOptions(values,Appearance.Value.PILL_WIDTH,Appearance.Value.PILL_HEIGHT,
                         Appearance.Value.PILL_RADIUS,Appearance.Value.PILL_Y,Appearance.Value.PILL_COLOR);
                 label(values,"不透明度 100% 保留系统原有透明效果，0% 隐藏提示线。",12,MUTED,false);
@@ -374,6 +370,10 @@ public final class MainActivity extends Activity {
 
         LinearLayout indicators=information(group,"appearance_network_indicators","信号标记与排序");
         appearanceOptions(indicators,Appearance.Value.MOBILE_TYPE);
+        LinearLayout duoIndicators=vertical();
+        indicators.addView(duoIndicators);
+        if(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.MOBILE_HD))
+            appearanceSwitch(duoIndicators,Appearance.Value.MOBILE_HD,"隐藏 VoLTE 标记",1);
         systemSetting(indicators,"VoLTE／VoWiFi 通话",new Intent(android.provider.Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
                 .setPackage("com.android.settings"));
         LinearLayout standaloneIndicators=vertical();
@@ -387,6 +387,7 @@ public final class MainActivity extends Activity {
                     &&signal!=0?View.VISIBLE:View.GONE);
             signalGap.setVisibility(duo?View.GONE:View.VISIBLE);
             separate.setVisibility(duo?View.GONE:View.VISIBLE);
+            duoIndicators.setVisibility(duo?View.VISIBLE:View.GONE);
             standaloneIndicators.setVisibility(duo?View.GONE:View.VISIBLE);
 
             int battery=appearanceValue(Appearance.Value.BATTERY);
@@ -443,18 +444,10 @@ public final class MainActivity extends Activity {
         return RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SIGNAL)
                 &&Appearance.combinedSignal(appearanceValue(Appearance.Value.SIGNAL));
     }
-    private boolean isCapsuleSpeedSelected(){
-        return RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SIGNAL)
-                &&appearanceValue(Appearance.Value.SIGNAL)==Appearance.DUO_CAPSULE_SIGNAL_STYLE
-                &&RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SUCCESSION);
-    }
     private void appearanceChoice(LinearLayout parent,Appearance.Value value){
-        appearanceChoice(parent,value,null);
-    }
-    private void appearanceChoice(LinearLayout parent,Appearance.Value value,String[] customChoices){
         boolean battery=value==Appearance.Value.BATTERY;
         boolean nativeBattery=battery&&NativeBatteryStyle.available(this);
-        String[] choices=customChoices==null?appearanceChoices(value,nativeBattery):customChoices;
+        String[] choices=appearanceChoices(value,nativeBattery);
         List<String> titles=new ArrayList<>();
         List<Integer> indices=new ArrayList<>();
         NativeBatteryStyle[] systemStyles=nativeBattery?NativeBatteryStyle.values():null;
@@ -486,7 +479,6 @@ public final class MainActivity extends Activity {
                 return;
             }
             int stored=appearanceValue(value);
-            if(value==Appearance.Value.SUCCESSION&&choices[stored]==null)stored=0;
             String title=choices[stored];
             if(nativeBattery&&stored==0){
                 int systemValue=NativeBatteryStyle.current(this);
@@ -503,7 +495,6 @@ public final class MainActivity extends Activity {
         row.setOnClickListener(v->{
             if(!available)return;
             int selected=appearanceValue(value);
-            if(value==Appearance.Value.SUCCESSION&&choices[selected]==null)selected=0;
             if(nativeBattery&&selected==0){
                 int systemValue=NativeBatteryStyle.current(this);
                 for(NativeBatteryStyle style:systemStyles)
@@ -654,8 +645,11 @@ public final class MainActivity extends Activity {
     private void saveAppearance(Appearance.Value value,int selected){
         if(appearanceValue(value)==selected)return;
         Settings.setAppearance(this,value,selected);
-        boolean live=value==Appearance.Value.TOP_BAR_PERCENT||value==Appearance.Value.SIGNAL_BOLD||value.name().startsWith("PILL_")
-                ||(value==Appearance.Value.SUCCESSION&&isCapsuleSpeedSelected());
+        boolean live=value==Appearance.Value.TOP_BAR_PERCENT||value==Appearance.Value.SIGNAL_BOLD
+                ||((value==Appearance.Value.MOBILE_TYPE||value==Appearance.Value.SIGNAL_SIZE)
+                    &&appearanceValue(Appearance.Value.SIGNAL)==Appearance.DUO_CAPSULE_SIGNAL_STYLE)
+                ||(value==Appearance.Value.MOBILE_HD&&isDuoSelected())
+                ||value.name().startsWith("PILL_");
         boolean requested=live&&Settings.requestAppearanceRefresh(this);
         refresh();
         long now=SystemClock.elapsedRealtime();

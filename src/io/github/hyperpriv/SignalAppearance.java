@@ -17,14 +17,24 @@ import android.graphics.Rect;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings.Global;
+import android.telephony.AccessNetworkConstants;
+import android.telephony.NetworkRegistrationInfo;
+import android.telephony.ServiceState;
+import android.telephony.SignalStrength;
+import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
+import android.util.DisplayMetrics;
 import android.util.SparseIntArray;
 import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
 import android.widget.ImageView;
 import android.widget.TextView;
 import java.lang.ref.WeakReference;
@@ -33,6 +43,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -42,24 +53,32 @@ final class SignalAppearance {
     private static final String[] MOBILE_TYPE_IDS = {"mobile_type", "mobile_type_single", "mobile_special_5G"};
     private static final String[] WIFI_ACTIVITY_IDS = {"wifi_activity", "wifi_in", "wifi_out"};
     private static final String WIFI = "com.android.systemui.statusbar.pipeline.wifi.ui.view.ModernStatusBarWifiView";
+    private static final long FAST_CHARGE_FLOOR_PICOWATTS = 7_500_000_000_000L;
     private final AppearanceHooks hooks;
     private final SystemBarAppearance bar;
     private final WeakHashMap<ViewGroup, Icons> groups = new WeakHashMap<>();
+    private final Map<View, Integer> capsuleLeftInsets = new WeakHashMap<>();
+    private int coverWidth, expandedWidth, expandedHeight, expandedDensity, expandedReference;
     private final Map<Integer, Sample> resourceSamples = new ConcurrentHashMap<>();
     private final Map<ImageView, Sample> imageSamples = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<ImageView, String> networkTypes = Collections.synchronizedMap(new WeakHashMap<>());
     private final SparseIntArray measuredGenerations = new SparseIntArray();
+    private final SparseIntArray measuredSignalLevels = new SparseIntArray();
+    private int[] activeCapsuleSubscriptions;
     private long networkReadAt = -1;
     private final Runnable dualHit, duoHit, visibilityHit, spacingHit, orderHit;
     private final Runnable keyguardGlyphHit, controlCenterGlyphHit, controlCenterTransitionGlyphHit;
     private long wifiReadAt = -1;
     private int measuredWifiLevel = -1;
     private Field batteryTint, batteryQuickCharging;
+    private Method statusIconSlot;
     private Method reapplyDuoExpansion;
     private WeakReference<Object> duoExpansionCallback;
     private int duoExpansionDisplay = -1;
     private int batteryLevel = -1;
-    private boolean batteryCharging;
+    private int batteryStatus = BatteryManager.BATTERY_STATUS_UNKNOWN;
+    private boolean capsuleFastChargePower;
+    private boolean airplaneMode;
 
     SignalAppearance(AppearanceHooks hooks, SystemBarAppearance bar) {
         this.hooks = hooks;
@@ -135,6 +154,10 @@ final class SignalAppearance {
         if (visible.getReturnType() != boolean.class) throw new NoSuchMethodException("isIconVisible");
         hooks.register("signal_resource_levels", this::captureSignalLevels);
         hooks.register("duo_battery", this::observeBattery);
+        hooks.register("duo_airplane", this::observeAirplaneMode);
+        hooks.register("duo_airplane_slot", () -> statusIconSlot = (Method) hooks.method(
+                "com.android.systemui.statusbar.StatusIconDisplayable", "getSlot", "Ljava/lang/String;"));
+        hooks.register("duo_capsule_measure", this::installCapsuleMeasure);
         try { batteryTint = hooks.field(AppearanceSupport.BATTERY, "mTintColor", int.class); }
         catch (ReflectiveOperationException ignored) { }
         try { batteryQuickCharging = hooks.field(AppearanceSupport.BATTERY, "mQuickCharging", boolean.class); }
@@ -159,6 +182,69 @@ final class SignalAppearance {
             }
             return chain.proceed();
         });
+    }
+
+    private void installCapsuleMeasure() throws Exception {
+        Executable measure = hooks.method(AppearanceSupport.BATTERY, "onMeasure", "V", "I", "I");
+        Method setDimensions = View.class.getDeclaredMethod("setMeasuredDimension", int.class, int.class);
+        setDimensions.setAccessible(true);
+        hooks.hook(measure, chain -> {
+            Object result = chain.proceed();
+            View meter = (View) chain.getThisObject();
+            if (hooks.active() && hooks.value(SIGNAL) == Appearance.DUO_CAPSULE_SIGNAL_STYLE
+                    && capsuleLeftInsets.containsKey(meter)) {
+                int requested = capsuleSlot(meter, meter.getMeasuredHeight()) + capsuleLeftInsets.get(meter);
+                int width = View.resolveSize(requested, (Integer) chain.getArg(0));
+                // HyperOS measures the native meter from its icon children and can ignore its layout width.
+                if (meter.getMeasuredWidth() != width)
+                    setDimensions.invoke(meter, width, meter.getMeasuredHeightAndState());
+            }
+            return result;
+        });
+    }
+
+    private int capsuleSlot(View view, int height) {
+        DisplayMetrics metrics = view.getResources().getDisplayMetrics();
+        int shortEdge = Math.min(metrics.widthPixels, metrics.heightPixels);
+        int longEdge = Math.max(metrics.widthPixels, metrics.heightPixels);
+        Display display = view.getDisplay();
+        int reference = shortEdge;
+        if (display != null && display.getDisplayId() == Display.DEFAULT_DISPLAY && shortEdge > 0) {
+            if (shortEdge < 600 * metrics.density || longEdge >= shortEdge * 1.8f) {
+                coverWidth = shortEdge;
+            } else if (coverWidth > 0) {
+                reference = Math.min(shortEdge, coverWidth);
+            } else {
+                // SystemUI may first start while the device is unfolded.
+                if (expandedWidth != shortEdge || expandedHeight != longEdge || expandedDensity != metrics.densityDpi) {
+                    expandedWidth = shortEdge;
+                    expandedHeight = longEdge;
+                    expandedDensity = metrics.densityDpi;
+                    expandedReference = compactDisplayWidth(view, shortEdge);
+                }
+                reference = expandedReference;
+            }
+        }
+        return Appearance.capsuleSlotWidth(reference, height, Math.round(dp(view, SignalGlyph.CAPSULE_SLOT_WIDTH_DP)));
+    }
+
+    private static int compactDisplayWidth(View view, int currentWidth) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                WindowManager manager = view.getContext().getSystemService(WindowManager.class);
+                Method possible = WindowManager.class.getMethod("getPossibleMaximumWindowMetrics", int.class);
+                Object values = possible.invoke(manager, Display.DEFAULT_DISPLAY);
+                int shortest = currentWidth;
+                for (Object value : (Set<?>) values) {
+                    Rect bounds = ((WindowMetrics) value).getBounds();
+                    int width = Math.min(bounds.width(), bounds.height());
+                    if (width > 0) shortest = Math.min(shortest, width);
+                }
+                if (shortest < currentWidth) return shortest;
+            } catch (ReflectiveOperationException | RuntimeException ignored) { }
+        }
+        // When the ROM cannot report other postures, use the verified cover or a phone-sized baseline.
+        return Math.min(currentWidth, "babylon".equals(Build.DEVICE) ? 1080 : Math.round(dp(view, 393)));
     }
 
     private void installDuoTransition() throws Exception {
@@ -255,9 +341,9 @@ final class SignalAppearance {
         return anchor != null && anchor.isAttachedToWindow() && anchor.getWidth() >= 8 ? anchor : null;
     }
 
-    private static float centerX(View image, int[] location) {
+    private float centerX(View image, int[] location) {
         image.getLocationOnScreen(location);
-        return location[0] + image.getWidth() / 2f;
+        return location[0] + (image.getWidth() + capsuleLeftInsets.getOrDefault(image, 0)) / 2f;
     }
 
     private static boolean onDisplay(View view, int displayId) {
@@ -275,16 +361,44 @@ final class SignalAppearance {
         updateBattery(hooks.context().registerReceiver(receiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
     }
 
+    private void observeAirplaneMode() {
+        Context context = hooks.context();
+        airplaneMode = Global.getInt(context.getContentResolver(), Global.AIRPLANE_MODE_ON, 0) != 0;
+        context.registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context receiverContext, Intent intent) {
+                boolean enabled = Global.getInt(receiverContext.getContentResolver(), Global.AIRPLANE_MODE_ON, 0) != 0;
+                if (airplaneMode == enabled) return;
+                airplaneMode = enabled;
+                for (ViewGroup group : groups.keySet()) group.postInvalidateOnAnimation();
+            }
+        }, new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED));
+    }
+
+    private boolean isAirplaneIcon(View view) {
+        if (statusIconSlot == null || !statusIconSlot.getDeclaringClass().isInstance(view)) return false;
+        try { return "airplane".equals(statusIconSlot.invoke(view)); }
+        catch (ReflectiveOperationException ignored) { return false; }
+    }
+
     private boolean updateBattery(Intent intent) {
         if (intent == null || !Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) return false;
         int rawLevel = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
         int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
         int next = scale > 0 && rawLevel >= 0 && rawLevel <= scale ? Math.round(100f * rawLevel / scale) : -1;
-        boolean charging = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
-                == BatteryManager.BATTERY_STATUS_CHARGING;
-        if (next == batteryLevel && charging == batteryCharging) return false;
+        int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
+        boolean plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        if (!plugged && status == BatteryManager.BATTERY_STATUS_FULL)
+            status = BatteryManager.BATTERY_STATUS_DISCHARGING;
+        // HyperOS can set mQuickCharging for standard 5 V / 1.5 A USB power.
+        int microamps = intent.getIntExtra("max_charging_current", -1);
+        int microvolts = intent.getIntExtra("max_charging_voltage", -1);
+        boolean fastChargePower = plugged && status == BatteryManager.BATTERY_STATUS_CHARGING
+                && microamps > 0 && microvolts > 0 && (long) microamps * microvolts > FAST_CHARGE_FLOOR_PICOWATTS;
+        if (next == batteryLevel && status == batteryStatus && capsuleFastChargePower == fastChargePower)
+            return false;
         batteryLevel = next;
-        batteryCharging = charging;
+        batteryStatus = status;
+        capsuleFastChargePower = fastChargePower;
         return true;
     }
 
@@ -308,20 +422,21 @@ final class SignalAppearance {
     }
 
     private boolean quickCharging(View battery) {
-        if (!batteryCharging || batteryQuickCharging == null) return false;
+        if (batteryStatus != BatteryManager.BATTERY_STATUS_CHARGING || batteryQuickCharging == null) return false;
         try { return batteryQuickCharging.getBoolean(battery); }
         catch (IllegalAccessException ignored) { return false; }
     }
 
     private void captureSignalLevels() throws Exception {
         int mobileId = hooks.systemUiId("mobile_signal"), wifiId = hooks.systemUiId("wifi_signal");
-        int typeId = hooks.systemUiId("mobile_type"), specialTypeId = hooks.systemUiId("mobile_special_5G");
+        int typeId = hooks.systemUiId("mobile_type"), singleTypeId = hooks.systemUiId("mobile_type_single");
+        int specialTypeId = hooks.systemUiId("mobile_special_5G");
         if (mobileId == 0) throw new NoSuchFieldException("mobile_signal");
         Method setImageResource = ImageView.class.getDeclaredMethod("setImageResource", int.class);
         hooks.hook(setImageResource, chain -> {
             ImageView image = (ImageView) chain.getThisObject();
             int id = image.getId();
-            boolean type = id != 0 && (id == typeId || id == specialTypeId);
+            boolean type = id != 0 && (id == typeId || id == singleTypeId || id == specialTypeId);
             if (!type && id != mobileId && (wifiId == 0 || id != wifiId)) return chain.proceed();
             Object result = chain.proceed();
             int resource = (Integer) chain.getArg(0);
@@ -373,26 +488,115 @@ final class SignalAppearance {
         String nativeType = networkType(mobile);
         if (nativeType != null) return nativeType.charAt(0) - '0';
         if (!SubscriptionManager.isValidSubscriptionId(subId)) return 0;
-        long now = SystemClock.elapsedRealtime();
-        if (networkReadAt < 0 || now - networkReadAt >= 1_500) {
-            measuredGenerations.clear();
-            networkReadAt = now;
-        }
+        refreshNetworkCache();
         int cached = measuredGenerations.get(subId, -1);
         if (cached >= 0) return cached;
         int generation = 0;
-        try {
-            TelephonyManager manager = hooks.context().getSystemService(TelephonyManager.class);
-            if (manager != null) {
-                TelephonyManager subscription = manager.createForSubscriptionId(subId);
-                int type = subscription.getDataNetworkType();
-                if (type == TelephonyManager.NETWORK_TYPE_UNKNOWN) type = subscription.getVoiceNetworkType();
-                if (type == TelephonyManager.NETWORK_TYPE_NR) generation = 5;
-                else if (type == TelephonyManager.NETWORK_TYPE_LTE) generation = 4;
+        TelephonyManager subscription = subscriptionTelephony(subId);
+        if (subscription != null) {
+            try { generation = radioGeneration(subscription.getDataNetworkType()); }
+            catch (RuntimeException ignored) { }
+            if (generation == 0) generation = registeredGeneration(subscription);
+            if (generation == 0) {
+                try { generation = radioGeneration(subscription.getVoiceNetworkType()); }
+                catch (RuntimeException ignored) { }
             }
-        } catch (RuntimeException ignored) { }
+        }
         measuredGenerations.put(subId, generation);
         return generation;
+    }
+
+    private void refreshNetworkCache() {
+        long now = SystemClock.elapsedRealtime();
+        if (networkReadAt >= 0 && now - networkReadAt < 1_500) return;
+        networkReadAt = now;
+        measuredGenerations.clear();
+        measuredSignalLevels.clear();
+        activeCapsuleSubscriptions = null;
+    }
+
+    private int[] capsuleSubscriptions() {
+        refreshNetworkCache();
+        if (activeCapsuleSubscriptions != null) return activeCapsuleSubscriptions;
+        List<SubscriptionInfo> subscriptions = Collections.emptyList();
+        try {
+            SubscriptionManager manager = hooks.context().getSystemService(SubscriptionManager.class);
+            if (manager != null) {
+                List<SubscriptionInfo> active = manager.getActiveSubscriptionInfoList();
+                if (active != null) subscriptions = active;
+            }
+        } catch (RuntimeException ignored) { }
+        activeCapsuleSubscriptions = new int[subscriptions.size()];
+        for (int i = 0; i < subscriptions.size(); i++)
+            activeCapsuleSubscriptions[i] = subscriptions.get(i).getSubscriptionId();
+        return activeCapsuleSubscriptions;
+    }
+
+    private TelephonyManager subscriptionTelephony(int subId) {
+        try {
+            TelephonyManager manager = hooks.context().getSystemService(TelephonyManager.class);
+            return manager == null ? null : manager.createForSubscriptionId(subId);
+        } catch (RuntimeException ignored) { return null; }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int registeredGeneration(TelephonyManager subscription) {
+        if (Build.VERSION.SDK_INT < 30) return 0;
+        try {
+            ServiceState state = subscription.getServiceState();
+            if (state == null) return 0;
+            int voice = 0;
+            for (NetworkRegistrationInfo registration : state.getNetworkRegistrationInfoList()) {
+                if (registration.getTransportType() != AccessNetworkConstants.TRANSPORT_TYPE_WWAN
+                        || !registration.isRegistered()) continue;
+                int generation = radioGeneration(registration.getAccessNetworkTechnology());
+                if (generation == 0) continue;
+                if ((registration.getDomain() & NetworkRegistrationInfo.DOMAIN_PS) != 0) return generation;
+                voice = generation;
+            }
+            return voice;
+        } catch (RuntimeException ignored) { }
+        return 0;
+    }
+
+    private static int radioGeneration(int type) {
+        switch (type) {
+            case TelephonyManager.NETWORK_TYPE_NR: return 5;
+            case TelephonyManager.NETWORK_TYPE_LTE: return 4;
+            case TelephonyManager.NETWORK_TYPE_UMTS:
+            case TelephonyManager.NETWORK_TYPE_EVDO_0:
+            case TelephonyManager.NETWORK_TYPE_EVDO_A:
+            case TelephonyManager.NETWORK_TYPE_EVDO_B:
+            case TelephonyManager.NETWORK_TYPE_HSDPA:
+            case TelephonyManager.NETWORK_TYPE_HSUPA:
+            case TelephonyManager.NETWORK_TYPE_HSPA:
+            case TelephonyManager.NETWORK_TYPE_HSPAP:
+            case TelephonyManager.NETWORK_TYPE_EHRPD:
+            case TelephonyManager.NETWORK_TYPE_TD_SCDMA: return 3;
+            case TelephonyManager.NETWORK_TYPE_GPRS:
+            case TelephonyManager.NETWORK_TYPE_EDGE:
+            case TelephonyManager.NETWORK_TYPE_CDMA:
+            case TelephonyManager.NETWORK_TYPE_1xRTT:
+            case TelephonyManager.NETWORK_TYPE_GSM:
+            case TelephonyManager.NETWORK_TYPE_IDEN: return 2;
+            default: return 0;
+        }
+    }
+
+    private int capsuleSignalLevel(int subId, int iconLevel) {
+        if (!SubscriptionManager.isValidSubscriptionId(subId)) return -1;
+        if (iconLevel >= 0) return iconLevel;
+        refreshNetworkCache();
+        int level = measuredSignalLevels.get(subId, -1);
+        if (level >= 0) return level;
+        level = 0;
+        try {
+            TelephonyManager subscription = subscriptionTelephony(subId);
+            SignalStrength strength = subscription == null ? null : subscription.getSignalStrength();
+            if (strength != null) level = strength.getLevel();
+        } catch (RuntimeException ignored) { }
+        measuredSignalLevels.put(subId, level);
+        return level;
     }
 
     private boolean showsVolte(View mobile) {
@@ -449,6 +653,8 @@ final class SignalAppearance {
         private final Set<View> currentCollapsed = Collections.newSetFromMap(new IdentityHashMap<>());
         private WeakReference<View> duoAnchor;
         private int duoAnchorWidth;
+        private final Rect drawBounds = new Rect();
+        private final int[] speedLocation = new int[2], meterLocation = new int[2];
 
         Icons(ViewGroup group, Method subId, Method visible) {
             this.group = new WeakReference<>(group);
@@ -485,6 +691,7 @@ final class SignalAppearance {
                 return;
             }
             boolean duo = duoSelected();
+            boolean capsule = hooks.value(SIGNAL) == Appearance.DUO_CAPSULE_SIGNAL_STYLE;
             // Hidden bars can become visible again during the control center handoff.
             // Keep the signal layout until the bar can supply visible icon samples again.
             if (hooks.custom(SIGNAL) && !view.isShown()) return;
@@ -517,6 +724,18 @@ final class SignalAppearance {
                     count++;
                 } catch (ReflectiveOperationException | RuntimeException ignored) { }
             }
+            if (capsule && !airplaneMode) {
+                int[] active = capsuleSubscriptions();
+                if (active.length > 0) {
+                    int mainId = active[0], otherId = active.length > 1 ? active[1] : -1;
+                    View main = mainId == primaryId ? primary : mainId == secondaryId ? secondary : null;
+                    secondary = otherId < 0 ? null : otherId == primaryId ? primary : otherId == secondaryId ? secondary : null;
+                    primary = main;
+                    primaryId = mainId;
+                    secondaryId = otherId;
+                    count = active.length;
+                }
+            }
             if (count == 2 && secondaryId == SubscriptionManager.getDefaultDataSubscriptionId()) {
                 View swap = primary; primary = secondary; secondary = swap;
                 int swapId = primaryId; primaryId = secondaryId; secondaryId = swapId;
@@ -525,19 +744,21 @@ final class SignalAppearance {
             int firstLevel = sample(first).level, secondLevel = sample(image(secondary, "mobile_signal")).level;
             View nextDuoAnchor = null;
             if (duo && count <= 2) {
-                int mode = hooks.value(SIGNAL);
                 boolean bold = hooks.custom(SIGNAL_BOLD);
                 SignalGlyph.Style style;
-                if (mode == Appearance.DUO_CAPSULE_SIGNAL_STYLE)
+                if (capsule)
                     style = bold ? SignalGlyph.Style.CAPSULE_THICK : SignalGlyph.Style.CAPSULE;
                 else
                     style = bold ? SignalGlyph.Style.DUO_THICK : SignalGlyph.Style.DUO;
                 boolean hideGeneration = hooks.custom(MOBILE_TYPE);
-                int main = hideGeneration ? 0 : networkGeneration(primary, primaryId);
-                int other = hideGeneration ? 0 : networkGeneration(secondary, secondaryId);
-                String label = Appearance.signalBadge(main, showsVolte(primary));
-                String secondaryLabel = Appearance.signalBadge(other, showsVolte(secondary));
-                if (secondary != null) secondLevel = Math.max(0, secondLevel);
+                int main = hideGeneration || (capsule && airplaneMode) ? 0 : networkGeneration(primary, primaryId);
+                int other = hideGeneration || (capsule && airplaneMode) ? 0 : networkGeneration(secondary, secondaryId);
+                String label = mobileBadge(style, primary, primaryId, main, hideGeneration);
+                String secondaryLabel = mobileBadge(style, secondary, secondaryId, other, hideGeneration);
+                if (capsule && !airplaneMode) {
+                    firstLevel = capsuleSignalLevel(primaryId, firstLevel);
+                    secondLevel = capsuleSignalLevel(secondaryId, secondLevel);
+                } else if (secondary != null) secondLevel = Math.max(0, secondLevel);
                 nextDuoAnchor = applyDuo(view, primary, wifi, first, firstLevel, secondLevel, style, label, secondaryLabel);
             } else if (!duo && count == 2) {
                 applyMobileStyle(primary, secondary, first, firstLevel, secondLevel);
@@ -555,32 +776,37 @@ final class SignalAppearance {
             currentCollapsed.clear();
         }
 
+        private String mobileBadge(SignalGlyph.Style style, View mobile, int subId, int generation,
+                                   boolean hideGeneration) {
+            String label = Appearance.signalBadge(generation, showsVolte(mobile));
+            return label == null && style.capsule() && SubscriptionManager.isValidSubscriptionId(subId)
+                    && !hideGeneration ? "–" : label;
+        }
+
         private View applyDuo(ViewGroup container, View primary, View wifi, ImageView first,
                               int firstLevel, int secondLevel, SignalGlyph.Style style, String label, String secondaryLabel) {
             View battery = batteryMeter(container);
             if (batteryLevel < 0 || !canCollapse(battery)) return null;
 
             ImageView wifiImage = image(wifi == null ? container : wifi, "wifi_signal");
-            int wifiLevel = 0;
-            if (wifiImage != null) {
-                int level = sample(wifiImage).level;
-                if (level == Sample.UNKNOWN.level) level = connectedWifiLevel();
-                wifiLevel = Math.max(0, level + 1);
-            }
-            // Keep a battery anchor selected during startup until it leaves this surface.
+            int level = sample(wifiImage).level;
+            if ((style.capsule() && level < 0) || (wifiImage != null && level == Sample.UNKNOWN.level))
+                level = connectedWifiLevel();
+            int wifiLevel = Math.max(0, level + 1);
+            // The capsule must stay on screen even when airplane mode removes the network views.
             View target = battery;
-            if (duoAnchor == null || duoAnchor.get() != battery || !canDrawGlyph(battery)) {
+            boolean keepBattery = style.capsule() || (duoAnchor != null && duoAnchor.get() == battery);
+            if (!keepBattery || !canDrawGlyph(battery)) {
                 if (canDrawGlyph(wifiImage)) target = wifiImage;
                 else if (canDrawGlyph(first)) target = first;
             }
             int color = sample(first).color;
             if (color == 0 || target == battery) color = batteryColor(battery);
-            View speed = style.capsule() ? bar.capsuleSpeedSource(container) : null;
-            if (!canCollapse(speed)) speed = null;
+            boolean capsuleFlight = style.capsule() && airplaneMode;
+            boolean fast = (!style.capsule() || capsuleFastChargePower) && quickCharging(battery);
             if (!showGlyph(target, style, firstLevel, secondLevel, wifiLevel,
-                    batteryLevel, batteryCharging, color, label, quickCharging(battery),
-                    secondaryLabel, bar.capsuleSpeed(speed))) return null;
-            collapse(speed);
+                    batteryLevel, batteryStatus, color, label, fast,
+                    secondaryLabel, capsuleFlight)) return null;
 
             for (int i = 0; i < container.getChildCount(); i++) {
                 View icon = container.getChildAt(i);
@@ -590,11 +816,14 @@ final class SignalAppearance {
                     else collapse(icon);
                 } else if (WIFI.equals(owner) && target != wifiImage) {
                     collapse(icon);
+                } else if (capsuleFlight && isAirplaneIcon(icon)) {
+                    collapse(icon);
                 }
             }
             if (target == battery && battery instanceof ViewGroup) {
                 ViewGroup meter = (ViewGroup) battery;
-                for (int i = 0; i < meter.getChildCount(); i++) collapse(meter.getChildAt(i));
+                // Keyguard derives the meter's width from its children when the radio icons disappear.
+                for (int i = 0; i < meter.getChildCount(); i++) suppress(meter.getChildAt(i), !style.capsule());
             } else {
                 collapse(battery);
             }
@@ -624,7 +853,7 @@ final class SignalAppearance {
             if (primary == null || !canCollapse(secondary) || firstLevel < 0 || secondLevel < 0) return;
             SignalGlyph.Style style = hooks.custom(SIGNAL_BOLD) ? SignalGlyph.Style.SPLIT_THICK : SignalGlyph.Style.SPLIT_THIN;
             if (showGlyph(first, style, firstLevel, secondLevel, -1, -1,
-                    false, sample(first).color, null, false, null, null)) {
+                    BatteryManager.BATTERY_STATUS_UNKNOWN, sample(first).color, null, false, null, false)) {
                 collapse(secondary);
                 dualHit.run();
             }
@@ -646,15 +875,43 @@ final class SignalAppearance {
             return anchor != null && anchor.isShown() && anchor.getWidth() >= 8 && anchor.getHeight() >= 8;
         }
 
+        private int speedClearance(View anchor) {
+            View speed = null;
+            ViewGroup row = group.get();
+            if (row == null) return 0;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                View child = row.getChildAt(i);
+                if (AppearanceSupport.SPEED.equals(child.getClass().getName()) && child.isShown()) {
+                    speed = child;
+                    break;
+                }
+            }
+            if (speed == null) {
+                View host = SystemBarAppearance.statusBar(anchor);
+                if (host == null) return 0;
+                View number = bar.child(host, "network_speed_number");
+                if (number == null || !number.isShown()) return 0;
+                speed = number;
+            }
+            if (speed.getWidth() <= 0 || speed.getAlpha() == 0f) return 0;
+            speed.getLocationOnScreen(speedLocation);
+            anchor.getLocationOnScreen(meterLocation);
+            if (speedLocation[1] >= meterLocation[1] + anchor.getHeight()
+                    || speedLocation[1] + speed.getHeight() <= meterLocation[1]) return 0;
+            int distance = meterLocation[0] - (speedLocation[0] + speed.getWidth());
+            int clearance = Math.round(dp(anchor, 3));
+            // Compare with the slot's edge, which moves together with the speed text on relayout.
+            return distance >= -clearance && distance < dp(anchor, 6) ? clearance : 0;
+        }
+
         private boolean showGlyph(View anchor, SignalGlyph.Style style, int first, int second,
-                                  int wifi, int battery, boolean charging, int fallbackColor, String networkType,
-                                  boolean quickCharging, String secondaryNetworkType, CapsuleSpeed capsuleSpeed) {
+                                  int wifi, int battery, int batteryStatus, int fallbackColor, String networkType,
+                                  boolean quickCharging, String secondaryNetworkType, boolean airplaneMode) {
             if (!canDrawGlyph(anchor)) return false;
             SignalGlyph glyph = glyphs.get(anchor);
             if (glyph == null) {
                 glyph = new SignalGlyph();
                 glyphs.put(anchor, glyph);
-                anchor.getOverlay().add(glyph);
                 View host = SystemBarAppearance.statusBar(anchor);
                 if (host != null && SystemBarAppearance.keyguardBar(host)) keyguardGlyphHit.run();
                 else if (host != null && AppearanceSupport.CONTROL_CENTER_TRANSITION_BAR.equals(host.getClass().getName()))
@@ -676,14 +933,37 @@ final class SignalAppearance {
                 if (tint != null) color = tint.getColorForState(image.getDrawableState(), tint.getDefaultColor());
                 filter = image.getColorFilter();
             }
-            int duoWidth = Math.round(dp(anchor, style.capsule() ? 38 : 24));
+            int duoWidth = style.capsule() ? capsuleSlot(anchor, anchor.getHeight()) : Math.round(dp(anchor, 24));
+            int leftInset = 0;
+            // A zero-width battery slot can move the capsule onto the mobile or Wi-Fi image.
+            // Reserve the speed gap on whichever view is actually drawing it.
+            if (style.capsule()) {
+                leftInset = speedClearance(anchor);
+                Integer previous = capsuleLeftInsets.put(anchor, leftInset);
+                if (previous == null || previous != leftInset) anchor.requestLayout();
+            } else if (capsuleLeftInsets.remove(anchor) != null) {
+                anchor.requestLayout();
+            }
             int badgeSpace = style.capsule() || (networkType == null && secondaryNetworkType == null)
                     ? 0 : Math.round(dp(anchor, 6));
-            if (style.combined()) setGlyphWidth(anchor, glyph, duoWidth + badgeSpace);
-            glyph.update(style, first, second, wifi, battery, charging, color, filter, anchor.getWidth(),
-                    anchor.getHeight(), hooks.value(SIGNAL_SIZE), dp(anchor, hooks.value(SIGNAL_GAP)),
+            if (style.combined()) setGlyphWidth(anchor, glyph, duoWidth + badgeSpace + leftInset);
+            int inset = Math.min(leftInset, Math.max(0, anchor.getWidth() - duoWidth));
+            drawBounds.set(inset, 0, anchor.getWidth(), anchor.getHeight());
+            View overlay = anchor;
+            if (style.capsule() && AppearanceSupport.BATTERY.equals(anchor.getClass().getName())
+                    && SystemBarAppearance.phoneBar(anchor) != null && anchor.getParent() instanceof ViewGroup) {
+                // Keep the native meter for layout; its blur can persist after rotation and affect its own overlay.
+                overlay = (ViewGroup) anchor.getParent();
+                drawBounds.offset(Math.round(anchor.getX()) - overlay.getScrollX(),
+                        Math.round(anchor.getY()) - overlay.getScrollY());
+                suppress(anchor, false);
+                color = (color & 0x00ffffff) | (Math.round(Color.alpha(color) * anchor.getAlpha()) << 24);
+            }
+            glyph.moveToOverlay(overlay);
+            glyph.update(style, first, second, wifi, battery, batteryStatus, color, filter, drawBounds,
+                    hooks.value(SIGNAL_SIZE), dp(anchor, hooks.value(SIGNAL_GAP)),
                     dp(anchor, hooks.value(SIGNAL_Y)), networkType, duoWidth, badgeSpace, quickCharging,
-                    secondaryNetworkType, capsuleSpeed);
+                    secondaryNetworkType, airplaneMode, style.capsule() && hooks.custom(MOBILE_TYPE));
             currentGlyphs.add(anchor);
             return true;
         }
@@ -715,7 +995,9 @@ final class SignalAppearance {
 
         private boolean canCollapse(View view) { return view != null && view.getLayoutParams() != null; }
 
-        private void collapse(View view) {
+        private void collapse(View view) { suppress(view, true); }
+
+        private void suppress(View view, boolean shrink) {
             if (!canCollapse(view)) return;
             currentCollapsed.add(view);
             Collapsed state = collapsed.get(view);
@@ -724,7 +1006,9 @@ final class SignalAppearance {
                 collapsed.put(view, state);
                 view.setClipBounds(new Rect());
             }
-            applyCollapsedWidth(view, state);
+            if (!shrink && state.shrink) restoreCollapsedWidth(view, state);
+            state.shrink = shrink;
+            if (shrink) applyCollapsedWidth(view, state);
         }
 
         private void reapplyCollapsedWidths() {
@@ -732,7 +1016,8 @@ final class SignalAppearance {
             // Remove their restored widths before SystemUI measures the visible row.
             for (Map.Entry<View, Collapsed> entry : collapsed.entrySet()) {
                 View view = entry.getKey();
-                if (view != null && view.isAttachedToWindow()) applyCollapsedWidth(view, entry.getValue());
+                if (entry.getValue().shrink && view != null && view.isAttachedToWindow())
+                    applyCollapsedWidth(view, entry.getValue());
             }
         }
 
@@ -744,13 +1029,22 @@ final class SignalAppearance {
             view.setLayoutParams(params);
         }
 
+        private void restoreCollapsedWidth(View view, Collapsed state) {
+            ViewGroup.LayoutParams params = view.getLayoutParams();
+            if (params != null && params.width == 0 && state.width != 0) {
+                params.width = state.width;
+                view.setLayoutParams(params);
+            }
+        }
+
         private void restoreUnused() {
             glyphs.entrySet().removeIf(entry -> {
                 View image = entry.getKey();
                 if (currentGlyphs.contains(image)) return false;
+                entry.getValue().moveToOverlay(null);
                 if (image != null) {
+                    if (capsuleLeftInsets.remove(image) != null) image.requestLayout();
                     setGlyphWidth(image, entry.getValue(), 0);
-                    image.getOverlay().remove(entry.getValue());
                     if (image instanceof ImageView && ((ImageView) image).getImageAlpha() == 0)
                         ((ImageView) image).setImageAlpha(entry.getValue().originalImageAlpha);
                 }
@@ -762,11 +1056,7 @@ final class SignalAppearance {
                 if (view != null) {
                     Collapsed state = entry.getValue();
                     view.setClipBounds(state.clip);
-                    ViewGroup.LayoutParams params = view.getLayoutParams();
-                    if (params != null && params.width == 0) {
-                        params.width = state.width;
-                        view.setLayoutParams(params);
-                    }
+                    if (state.shrink) restoreCollapsedWidth(view, state);
                 }
                 return true;
             });
@@ -791,6 +1081,7 @@ final class SignalAppearance {
 
     private static final class Collapsed {
         int width;
+        boolean shrink;
         final Rect clip;
         Collapsed(int width, Rect clip) { this.width = width; this.clip = clip; }
     }

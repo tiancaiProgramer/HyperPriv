@@ -18,8 +18,9 @@ final class RuntimeProfile {
         return appearanceMatches.getOrDefault(key,AppearanceSupport.Match.NONE);
     }
     static boolean appearanceOptionAvailable(Appearance.Value value){
-        return value==Appearance.Value.PILL_NAV_HEIGHT?navHeightAvailable:statusMatch.supports(value);
+        return statusMatch.supports(value);
     }
+    static boolean navigationRegionAvailable(){return navHeightAvailable;}
     static boolean batteryStyleAvailable(int mode){return statusMatch.supportsBatteryStyle(mode);}
     static void helper(HelperCompatibility.Match match){helper=match;}
     static RomPolicy.State state(){return current;}

@@ -16,8 +16,6 @@ import io.github.libxposed.api.XposedInterface.Chain;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.text.NumberFormat;
-import java.text.ParsePosition;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -29,19 +27,13 @@ final class NetworkSpeedAppearance {
     private final SystemBarAppearance bar;
     private final WeakHashMap<View, Original> originals = new WeakHashMap<>();
     private final WeakHashMap<View, Boolean> views = new WeakHashMap<>();
-    private final WeakHashMap<View, NativeReading> nativeReadings = new WeakHashMap<>();
     private long time, tx, rx;
     private double up, down;
     private boolean sampled, hidden;
     private final Paint.FontMetrics topMetrics = new Paint.FontMetrics(), bottomMetrics = new Paint.FontMetrics();
     private final int[] rowLocation = new int[2];
     private Field measuredIcons;
-    private Field nativeNumber, nativeUnit, nativeVisible;
     private View hiddenDuringLayout;
-    private long capsuleSampleTime = -1;
-    private boolean capsuleSampleBits;
-    private Locale capsuleSampleLocale;
-    private CapsuleSpeed capsuleDirections;
 
     NetworkSpeedAppearance(AppearanceHooks hooks, SystemBarAppearance bar) {
         this.hooks = hooks;
@@ -53,27 +45,12 @@ final class NetworkSpeedAppearance {
         Executable update = hooks.method(owner, "updateNetworkSpeed", "V");
         Executable set = hooks.method(owner, "setNetworkSpeed", "V", "Ljava/lang/String;", "Ljava/lang/String;");
         Executable visible = hooks.method(owner, "isIconVisible", "Z");
-        hooks.register("capsule_native_speed", () -> {
-            Field number = hooks.field(owner, "mNetworkSpeedNumber", CharSequence.class);
-            Field unit = hooks.field(owner, "mNetworkSpeedUnit", CharSequence.class);
-            nativeVisible = hooks.field(owner, "mVisibleByController", boolean.class);
-            nativeNumber = number;
-            nativeUnit = unit;
-        });
         Runnable hit = hooks.firstHit("status_speed");
         Runnable keyguardHit = hooks.firstHit("keyguard_speed");
         Runnable controlCenterHit = hooks.firstHit("control_center_speed");
         BiConsumer<View, View> render = (view, host) -> {
             views.put(view, true);
-            boolean capsule = hooks.active() && capsuleSelected();
-            if (capsule) {
-                captureNativeReading(view, host);
-                if (hooks.value(SUCCESSION) == Appearance.SPEED_TWO_ROWS && hasNativeReading(view, host)) {
-                    sample();
-                    host.invalidate();
-                }
-            }
-            if (hooks.active() && custom() && !(capsule && nativeVisible != null)) {
+            if (hooks.active() && custom()) {
                 apply(view);
                 if (SystemBarAppearance.keyguardBar(host)) keyguardHit.run();
                 else if (SystemBarAppearance.controlCenterBar(host)) controlCenterHit.run();
@@ -122,114 +99,6 @@ final class NetworkSpeedAppearance {
                 return false;
             return result;
         });
-    }
-
-    private boolean capsuleSelected() {
-        return hooks.value(SIGNAL) == Appearance.DUO_CAPSULE_SIGNAL_STYLE;
-    }
-
-    private void captureNativeReading(View view, View host) {
-        if (nativeVisible == null) return;
-        try {
-            CharSequence number = (CharSequence) nativeNumber.get(view);
-            CharSequence unit = (CharSequence) nativeUnit.get(view);
-            NativeReading previous = nativeReadings.get(view);
-            if (previous != null && previous.matches(number, unit)) return;
-            NativeReading reading = NativeReading.parse(number, unit);
-            if (reading == null) nativeReadings.remove(view);
-            else nativeReadings.put(view, reading);
-            if (reading != null || previous != null) host.invalidate();
-        } catch (IllegalAccessException ignored) { }
-    }
-
-    View capsuleSource(ViewGroup row) {
-        if (nativeVisible == null) return null;
-        View host = SystemBarAppearance.statusBar(row);
-        if (host == null) return null;
-        for (int i = 0; i < row.getChildCount(); i++) {
-            View child = row.getChildAt(i);
-            if (hasNativeReading(child, host)) return child;
-        }
-        View fullscreen = bar.child(host, "fullscreen_network_speed_view");
-        if (hasNativeReading(fullscreen, host)) return fullscreen;
-        for (View view : nativeReadings.keySet()) {
-            if (hasNativeReading(view, host)) return view;
-        }
-        return null;
-    }
-
-    private boolean hasNativeReading(View view, View host) {
-        if (view == null || !view.isAttachedToWindow() || !nativeReadings.containsKey(view)
-                || SystemBarAppearance.statusBar(view) != host) return false;
-        try { return nativeVisible.getBoolean(view); }
-        catch (IllegalAccessException ignored) { return false; }
-    }
-
-    CapsuleSpeed capsuleSpeed(View source) {
-        NativeReading reading = nativeReadings.get(source);
-        if (reading == null) return null;
-        double threshold = hooks.value(SPEED_THRESHOLD) * 1024d;
-        boolean bits = hooks.value(SPEED_UNIT) == 2;
-        if (hooks.value(SUCCESSION) == Appearance.SPEED_TWO_ROWS && sampled
-                && SystemClock.elapsedRealtime() - time < 20_000) {
-            if (up + down < threshold) return null;
-            Locale locale = Locale.getDefault();
-            if (capsuleSampleTime != time || capsuleSampleBits != bits || !locale.equals(capsuleSampleLocale)) {
-                capsuleDirections = CapsuleSpeed.directions(up, down, bits, locale);
-                capsuleSampleTime = time;
-                capsuleSampleBits = bits;
-                capsuleSampleLocale = locale;
-            }
-            return capsuleDirections;
-        }
-        return reading.bytes < threshold ? null : reading.total(bits);
-    }
-
-    private static final class NativeReading {
-        final String number, unit;
-        final double bytes;
-        final CapsuleSpeed display;
-        private CapsuleSpeed bitDisplay;
-
-        NativeReading(String number, String unit, double bytes, String[] display) {
-            this.number = number;
-            this.unit = unit;
-            this.bytes = bytes;
-            this.display = CapsuleSpeed.total(display);
-        }
-
-        boolean matches(CharSequence number, CharSequence unit) {
-            return number != null && unit != null && this.number.contentEquals(number) && this.unit.contentEquals(unit);
-        }
-
-        CapsuleSpeed total(boolean bits) {
-            if (!bits) return display;
-            if (bitDisplay == null) bitDisplay = CapsuleSpeed.total(format(bytes, true));
-            return bitDisplay;
-        }
-
-        static NativeReading parse(CharSequence numberText, CharSequence unitText) {
-            if (numberText == null || unitText == null) return null;
-            String number = numberText.toString(), unit = unitText.toString();
-            double scale;
-            switch (unit.trim().toUpperCase(Locale.ROOT)) {
-                case "B/S": scale = 1; break;
-                case "KB/S": scale = 1024; break;
-                case "MB/S": scale = 1024 * 1024; break;
-                case "GB/S": scale = 1024d * 1024 * 1024; break;
-                default: return null;
-            }
-            NumberFormat formatter = NumberFormat.getNumberInstance();
-            String digits = number.trim();
-            ParsePosition end = new ParsePosition(0);
-            Number value = formatter.parse(digits, end);
-            if (value == null || end.getIndex() != digits.length()) return null;
-            double amount = value.doubleValue();
-            if (!Double.isFinite(amount) || amount < 0) return null;
-            formatter.setGroupingUsed(false);
-            formatter.setMaximumFractionDigits(1);
-            return new NativeReading(number, unit, amount * scale, new String[]{formatter.format(amount), unit.trim()});
-        }
     }
 
     Object layoutPhoneRow(ViewGroup row, int iconSpacing, Chain chain) throws Throwable {

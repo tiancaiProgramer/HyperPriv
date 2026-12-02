@@ -40,8 +40,10 @@ public final class PreferenceCleanupCheck {
         local.values.put(Appearance.STATUS,true);local.values.put(Appearance.Value.NOTIFICATIONS.key,9);
         local.values.put(Appearance.Value.CLOCK_POSITION.key,Appearance.CLOCK_STATUS_END);
         local.values.put(Appearance.Value.PILL_OPACITY.key,45);
+        local.values.put(Appearance.Value.PILL_Y.key,-4);
         Map<String,Object> expected=new HashMap<>(local.values);local.values.put("obsolete_fixture_flag",true);
         local.values.put("appearance_status_y",-3);
+        local.values.put("appearance_pill_nav_height",32);
         require(Settings.cleanStoredKeys(local.prefs(),true),"local cleanup failed");
         require(local.values.equals(expected),"supported configuration changed during cleanup");
         require(Settings.cleanStoredKeys(local.prefs(),true)&&local.commits==1,"unchanged migration committed again");

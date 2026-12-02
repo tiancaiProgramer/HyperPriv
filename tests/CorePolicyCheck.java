@@ -13,6 +13,11 @@ public final class CorePolicyCheck {
                 &&Appearance.pillTop(170,5,200,Appearance.Value.PILL_Y.max,1)==145
                 &&Appearance.pillTop(195,5,200,-12,2)==195,
                 "pill edge settings must use the current frame and keep the handle inside it");
+        require(Appearance.capsuleSlotWidth(1080, 80, 0) == 105
+                && Appearance.capsuleSlotWidth(1200, 100, 0) == 117
+                && Appearance.capsuleSlotWidth(1200, 40, 0) == 75
+                && Appearance.capsuleSlotWidth(0, 80, 99) == 99,
+                "Duo capsule scales from the Fold cover and fits the available icon height");
         require("5v".equals(Appearance.signalBadge(5,true))
                 &&"4v".equals(Appearance.signalBadge(4,true))
                 &&"5G".equals(Appearance.signalBadge(5,false))
@@ -20,26 +25,12 @@ public final class CorePolicyCheck {
                 &&"v".equals(Appearance.signalBadge(0,true))
                 &&Appearance.signalBadge(0,false)==null,
                 "each SIM gets its own generation and VoLTE badge");
-        java.util.Locale english=java.util.Locale.US;
-        CapsuleSpeed shared=CapsuleSpeed.directions(12*1024,128*1024,false,english);
-        CapsuleSpeed mixed=CapsuleSpeed.directions(128*1024,8.4*1024*1024,false,english);
-        CapsuleSpeed bits=CapsuleSpeed.directions(250,250_000,true,english);
-        CapsuleSpeed edge=CapsuleSpeed.directions(0,999.5*1024,false,english);
-        require("12".equals(shared.upload)&&"128".equals(shared.number)&&"k".equals(shared.unit)
-                &&shared.uploadPrefix==null
-                &&"128".equals(mixed.upload)&&"k".equals(mixed.uploadPrefix)
-                &&"8.4".equals(mixed.number)&&"m".equals(mixed.unit)
-                &&"1.0".equals(edge.number)&&"0".equals(edge.upload)&&"m".equals(edge.unit)
-                &&"2.0".equals(bits.upload)&&"k".equals(bits.uploadPrefix)&&"mb".equals(bits.unit)
-                &&"KB/s".equals(CapsuleSpeed.total(new String[]{"128","KB/s"}).unit)
-                &&"Mb/s".equals(CapsuleSpeed.total(new String[]{"2.0","Mb/s"}).unit),
-                "capsule directions retain independent units, cap the digit count and share matching prefixes");
-        require(Appearance.Value.PILL_NAV_HEIGHT.normalize(0)==0
-                &&Appearance.Value.PILL_NAV_HEIGHT.normalize(16)==16
-                &&Appearance.Value.PILL_NAV_HEIGHT.normalize(40)==40
-                &&Appearance.Value.PILL_NAV_HEIGHT.normalize(1)==0
-                &&Appearance.Value.PILL_NAV_HEIGHT.normalize(17)==0,
-                "navigation region defaults to the system and accepts supported heights");
+        require(Appearance.pillNavigationInset(52, 20, 12, 0, 3.25f) == 52
+                && Appearance.pillNavigationInset(52, 20, 12, 4, 3.25f) == 65
+                && Appearance.pillNavigationInset(52, 20, 12, -4, 3.25f) == 39
+                && Appearance.pillNavigationInset(52, 20, 12, -13, 3.25f) == 32
+                && Appearance.pillNavigationInset(52, 20, 12, 13, 3.25f) == 72,
+                "navigation inset follows signed handle displacement, including edge positions");
         require(Appearance.Value.CLOCK_POSITION.normalize(3)==0
                 &&Appearance.Value.CLOCK_POSITION.normalize(1)==1
                 &&Appearance.Value.CLOCK_POSITION.normalize(2)==2
@@ -106,7 +97,10 @@ public final class CorePolicyCheck {
         for(UiCatalog.Group group:UiCatalog.GROUPS)for(UiCatalog.Section section:group.sections){
             sections++;for(String key:section.keys){require(Options.accepts(key),"unknown UI preference "+key);require(displayed.add(key),"duplicate UI preference "+key);}
         }
-        require(sections==15,"submenu grouping changed");
+        require(sections==16,"submenu grouping changed");
+        require(!Options.defaultValue(Appearance.RECENTS_MEMORY)
+                &&Appearance.HOME.equals(UiCatalog.target(Appearance.RECENTS_MEMORY)),
+                "recent memory must have its own default-off launcher switch");
         keys.remove("master");keys.remove(Compatibility.KEY);require(displayed.equals(keys),"missing or orphaned UI preferences");
         for(Rule rule:ExtraTargets.ALL)require(Options.accepts(rule.group),"unreachable hook preference "+rule.group);
         System.out.println("Core policy: install-only context, capability boundaries and default-off migration passed");

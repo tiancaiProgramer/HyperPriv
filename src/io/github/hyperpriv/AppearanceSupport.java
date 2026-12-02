@@ -15,6 +15,8 @@ final class AppearanceSupport {
             "com.android.systemui.controlcenter.phone.widget.ControlCenterStatusBarIcon";
     static final String CONTROL_CENTER_TRANSITION_BAR =
             "com.android.systemui.controlcenter.phone.widget.ControlCenterFakeStatusIcons";
+    static final String[] RECENTS_VIEWS = {"com.miui.home.recents.views.RecentsContainer",
+            "com.miui.home.recents.views.RecentsDecorations"};
     static final String GESTURE = "com.android.systemui.navigationbar.gestural.NavigationHandle";
     static final String NAVIGATION_BAR = "com.android.systemui.navigationbar.views.NavigationBar";
     static final String MIUI_DECORATION = "com.android.wm.shell.multitasking.miuimultiwinswitch.miuiwindowdecor.decoration.";
@@ -142,6 +144,16 @@ final class AppearanceSupport {
             return CameraCompatibility.match(version, hash, path, splits, compatibility).match;
         if (Appearance.STATUS.equals(key))
             return matchStatus(sdk, version, hash, path, splits, compatibility).match;
+        if (Appearance.RECENTS_MEMORY.equals(key)) {
+            if (version == 750062580L && "2e7b507d9279498bb7a3f61115b38753778a9cae13ef61295dfa139c15057733".equals(hash))
+                return Match.EXACT;
+            if (compatibility) for (String owner : RECENTS_VIEWS) {
+                if (has(apkPaths(path, splits), Collections.singletonList(method(key, owner, "refreshMemoryInfo", "V")),
+                        Arrays.asList(field(owner, "mTxtMemoryInfo1", "Landroid/widget/TextView;"),
+                                field(owner, "mTxtMemoryInfo2", "Landroid/widget/TextView;")))) return Match.COMPATIBLE;
+            }
+            return Match.NONE;
+        }
         boolean home = Appearance.ICONS.equals(key);
         if (home && version == 601052258L
                 && "a41a1e57cc74320c7cd9a722588c8b712da33fc704c68c6997f654f7461f4111".equals(hash))

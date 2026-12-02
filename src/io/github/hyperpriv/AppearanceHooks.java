@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import io.github.libxposed.api.XposedModule;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -41,6 +42,7 @@ final class AppearanceHooks {
     private final WeakHashMap<View, Boolean> views = new WeakHashMap<>();
     private final List<Runnable> refreshActions = new ArrayList<>();
     private int appliedRequest;
+    private boolean gestureActive;
     private boolean taskHandleInstalled;
 
     AppearanceHooks(XposedModule module, ClassLoader loader, SharedPreferences prefs, Context context,
@@ -54,8 +56,11 @@ final class AppearanceHooks {
         this.status = status;
         config = readConfig();
         appliedRequest = prefs.getInt(Appearance.REFRESH_REQUEST, 0);
+        gestureActive = Appearance.GESTURE.equals(key) && active();
         preferenceListener = (store, changed) -> {
-            if (changed == null || Appearance.REFRESH_REQUEST.equals(changed))
+            boolean gateChanged = Appearance.GESTURE.equals(key) && (key.equals(changed)
+                    || "master".equals(changed) || Compatibility.KEY.equals(changed));
+            if (changed == null || Appearance.REFRESH_REQUEST.equals(changed) || gateChanged)
                 context.getMainExecutor().execute(this::refresh);
         };
     }
@@ -71,7 +76,9 @@ final class AppearanceHooks {
 
     private void refresh() {
         int request = prefs.getInt(Appearance.REFRESH_REQUEST, 0);
-        if (appliedRequest == request) return;
+        boolean enabled = Appearance.GESTURE.equals(key) && active();
+        if (appliedRequest == request && gestureActive == enabled) return;
+        gestureActive = enabled;
         appliedRequest = request;
         int[] next = readConfig();
         boolean needsRestart = false;
@@ -134,6 +141,7 @@ final class AppearanceHooks {
             case Appearance.STATUS: new SystemBarAppearance(this).install(); break;
             case Appearance.GESTURE: installHandle(); break;
             case Appearance.ICONS: installHome(); break;
+            case Appearance.RECENTS_MEMORY: installRecentsMemory(); break;
             case Appearance.WATERMARK: new CameraWatermarks(this, context).install(camera); break;
         }
         if (live) prefs.registerOnSharedPreferenceChangeListener(preferenceListener);
@@ -178,6 +186,47 @@ final class AppearanceHooks {
         android.util.Log.i("HyperPriv", "appearance " + message);
     }
     static float dp(View view, float value) { return value * view.getResources().getDisplayMetrics().density; }
+
+    private void installRecentsMemory() {
+        android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
+        int availableText = context.getResources().getIdentifier("status_bar_recent_memory_info1", "string", Appearance.HOME);
+        int totalText = context.getResources().getIdentifier("status_bar_recent_memory_info2", "string", Appearance.HOME);
+        if (manager == null || availableText == 0 || totalText == 0) return;
+        for (String owner : AppearanceSupport.RECENTS_VIEWS) register("recents_memory_" + owner.substring(owner.lastIndexOf('.') + 1), () -> {
+            Executable refresh = method(owner, "refreshMemoryInfo", "V");
+            Field first = field(owner, "mTxtMemoryInfo1", android.widget.TextView.class);
+            Field second = field(owner, "mTxtMemoryInfo2", android.widget.TextView.class);
+            Runnable hit = firstHit("recents_memory");
+            hook(refresh, chain -> {
+                if (!active() || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return chain.proceed();
+                android.widget.TextView free = (android.widget.TextView) first.get(chain.getThisObject());
+                android.widget.TextView total = (android.widget.TextView) second.get(chain.getThisObject());
+                if (free == null || total == null) return chain.proceed();
+                android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+                try {
+                    manager.getMemoryInfo(info);
+                } catch (RuntimeException error) {
+                    return chain.proceed();
+                }
+                if (info.totalMem <= 0 || info.availMem < 0 || info.availMem > info.totalMem) return chain.proceed();
+                try {
+                    java.util.Locale locale = context.getResources().getConfiguration().getLocales().get(0);
+                    String available = String.format(locale, "%.2f GiB", info.availMem / 1073741824.0);
+                    String capacity = String.format(locale, "%.2f GiB", info.totalMem / 1073741824.0);
+                    String left = context.getString(availableText, available, capacity);
+                    String right = context.getString(totalText, available, capacity);
+                    // Some EU translations leave the second template empty.
+                    if (right.trim().isEmpty() && !left.contains(capacity)) right = capacity;
+                    free.setText(left);
+                    total.setText(right);
+                } catch (RuntimeException error) {
+                    return chain.proceed();
+                }
+                hit.run();
+                return null;
+            });
+        });
+    }
 
     private void installHome() {
         register("home_icons", () -> {
@@ -227,7 +276,7 @@ final class AppearanceHooks {
     }
 
     private void installHandle() {
-        if (custom(PILL_NAV_HEIGHT)) register("gesture_navigation_region", this::installNavigationHeight);
+        register("gesture_navigation_region", this::installNavigationHeight);
         register("gesture_task_handle", this::installTaskHandle);
         register("gesture_handle", () -> {
             String owner = AppearanceSupport.GESTURE;
@@ -241,6 +290,12 @@ final class AppearanceHooks {
             Field shrink = field(owner, "mShrink", boolean.class);
             Field shrinkWidth = field(owner, "mShrinkWidthForAnimation", float.class);
             int handleId = context.getResources().getIdentifier("home_handle", "id", Appearance.SYSTEM_UI);
+            Map<View, NavigationEdgePill> edgePills = new java.util.IdentityHashMap<>();
+            onRefresh(() -> {
+                if (!active() || value(PILL_Y) != PILL_Y.min) {
+                    for (NavigationEdgePill edge : new ArrayList<>(edgePills.values())) edge.remove();
+                }
+            });
             Runnable hit = firstHit("gesture_handle");
             hook(draw, chain -> {
                 View handle = (View) chain.getThisObject();
@@ -250,7 +305,11 @@ final class AppearanceHooks {
                 if (!customHandle() || handle.getWidth() == 0 || handle.getHeight() == 0) return chain.proceed();
                 Canvas canvas = (Canvas) chain.getArg(0);
                 Paint paint = (Paint) paintField.get(handle);
-                if (taskHandleInstalled && paint.getAlpha() == 0) return chain.proceed();
+                if (taskHandleInstalled && paint.getAlpha() == 0) {
+                    NavigationEdgePill edge = edgePills.get(handle);
+                    if (edge != null) edge.remove();
+                    return chain.proceed();
+                }
                 int color = paint.getColor();
                 int alpha = paint.getAlpha();
                 if (!customHandleGeometry()) {
@@ -274,7 +333,22 @@ final class AppearanceHooks {
                 float r = custom(PILL_RADIUS) ? Math.min(thickness / 2, dp(handle, value(PILL_RADIUS))) : thickness / 2;
                 paint.setColor(pillColor(color));
                 paint.setAlpha(pillAlpha(alpha));
-                try { canvas.drawRoundRect(x - halfWidth, y, x + halfWidth, y + thickness, r, r, paint); }
+                try {
+                    // Xiaomi periodically translates the entire button container. At the edge its
+                    // local canvas can be clipped even when the bar window reaches the last pixel.
+                    if (value(PILL_Y) == PILL_Y.min && NavigationEdgePill.canDraw(handle)) {
+                        NavigationEdgePill edge = edgePills.get(handle);
+                        if (edge == null) {
+                            edge = new NavigationEdgePill(handle, () -> edgePills.remove(handle));
+                            edgePills.put(handle, edge);
+                        }
+                        edge.update(halfWidth, thickness, r, paint.getColor());
+                    } else {
+                        NavigationEdgePill edge = edgePills.get(handle);
+                        if (edge != null) edge.remove();
+                        canvas.drawRoundRect(x - halfWidth, y, x + halfWidth, y + thickness, r, r, paint);
+                    }
+                }
                 finally { paint.setColor(color); }
                 hit.run();
                 return null;
@@ -292,20 +366,44 @@ final class AppearanceHooks {
         Method type = provider.getMethod("getType");
         Method getSize = provider.getMethod("getInsetsSize");
         Method setSize = provider.getMethod("setInsetsSize", Insets.class);
+        WeakHashMap<Object, Boolean> bars = new WeakHashMap<>();
+        register("gesture_navigation_refresh", () -> {
+            Method reposition = (Method) method(owner, "repositionNavigationBar", "V", "I");
+            onRefresh(() -> {
+                for (Object bar : new ArrayList<>(bars.keySet())) {
+                    try {
+                        Context displayContext = (Context) navContext.get(bar);
+                        android.view.Display display = displayContext.getDisplay();
+                        if (display != null) reposition.invoke(bar, display.getRotation());
+                    } catch (ReflectiveOperationException | RuntimeException error) {
+                        log("navigation region refresh unavailable: " + error.getClass().getSimpleName());
+                    }
+                }
+            });
+        });
         Runnable hit = firstHit("gesture_navigation_region");
         hook(layout, chain -> {
             WindowManager.LayoutParams params = (WindowManager.LayoutParams) chain.proceed();
             Object bar = chain.getThisObject();
-            if (!active() || !custom(PILL_NAV_HEIGHT) || mode.getInt(bar) != 2 || params == null || params.height <= 0
+            bars.put(bar, Boolean.TRUE);
+            if (!active() || !custom(PILL_Y) || mode.getInt(bar) != 2 || params == null || params.height <= 0
                     || (params.gravity & Gravity.VERTICAL_GRAVITY_MASK) != Gravity.BOTTOM) return params;
             Object[] insets = (Object[]) sources.get(params);
             if (insets == null) return params;
             for (Object source : insets) {
                 if (source == null || (Integer) type.invoke(source) != WindowInsets.Type.navigationBars()) continue;
                 Insets size = (Insets) getSize.invoke(source);
-                if (size == null || size.bottom <= 0 || size.top != 0 || size.left != 0 || size.right != 0) return params;
+                if (size != null && (size.bottom <= 0 || size.top != 0 || size.left != 0 || size.right != 0)) return params;
                 Context displayContext = (Context) navContext.get(bar);
-                int height = Math.round(value(PILL_NAV_HEIGHT) * displayContext.getResources().getDisplayMetrics().density);
+                android.content.res.Resources res = displayContext.getResources();
+                float density = res.getDisplayMetrics().density;
+                int nativeInset = size == null ? params.height : size.bottom;
+                int bottomId = res.getIdentifier("navigation_handle_bottom", "dimen", Appearance.SYSTEM_UI);
+                int radiusId = res.getIdentifier("navigation_handle_radius", "dimen", Appearance.SYSTEM_UI);
+                float thickness = custom(PILL_HEIGHT) ? value(PILL_HEIGHT) * density
+                        : radiusId != 0 ? res.getDimension(radiusId) * 2 : 4 * density;
+                float bottomGap = bottomId != 0 ? res.getDimension(bottomId) : (nativeInset - thickness) / 2f;
+                int height = Appearance.pillNavigationInset(nativeInset, bottomGap, thickness, value(PILL_Y), density);
                 setSize.invoke(source, Insets.of(0, 0, 0, height));
                 params.height = Math.max(params.height, height);
                 hit.run();
@@ -370,7 +468,7 @@ final class AppearanceHooks {
                 return viewContext.getResources().getDisplayMetrics().density * value(PILL_HEIGHT);
             });
         });
-        if (custom(PILL_Y)) register("gesture_task_offset", () -> {
+        register("gesture_task_offset", () -> {
             try {
                 installTaskPillOffset(prefix);
                 module.log(android.util.Log.INFO, "HyperPriv", "gesture task position ready, offset=" + value(PILL_Y));
@@ -397,19 +495,83 @@ final class AppearanceHooks {
         String hostClass = prefix + "MiuiDecorationRootViewHost";
         Field viewHost = field(decor, "mMiuiDecorationRootViewHost", Class.forName(hostClass, false, loader));
         Method surfaceHeight = (Method) method(hostClass, "getSurfaceHeight", "F");
+        // Xiaomi owns the caption surface on the shell thread. Invalidating its View
+        // redraws the pixels but does not move the SurfaceControl hosting those pixels.
+        class Caption {
+            final WeakReference<Object> owner;
+            final SurfaceControl layer;
+            final Handler handler;
+            final Rect bounds;
+            final float left, top, height, density;
+            Caption(Object decoration, SurfaceControl layer, Rect bounds, float left, float top,
+                    float height, Context displayContext) {
+                owner = new WeakReference<>(decoration);
+                this.layer = layer;
+                this.bounds = new Rect(bounds);
+                this.left = left;
+                this.top = top;
+                this.height = height;
+                density = displayContext.getResources().getDisplayMetrics().density;
+                handler = new Handler(android.os.Looper.myLooper());
+            }
+            void position(SurfaceControl.Transaction transaction) {
+                float target = active() && custom(PILL_Y)
+                        ? Appearance.pillTop(top, height, bounds.height(), value(PILL_Y), density) : top;
+                transaction.setPosition(layer, left, target);
+            }
+        }
+        Map<Object, Caption> captions = java.util.Collections.synchronizedMap(new WeakHashMap<>());
+        class CaptionLayout {
+            Caption remember(Object owner, SurfaceControl layer, Rect bounds, float x, float y, float h,
+                    Context displayContext) {
+                if (layer == null || !layer.isValid() || bounds == null || !(h > 0 && h <= bounds.height())
+                        || displayContext == null || android.os.Looper.myLooper() == null) return null;
+                Caption caption = new Caption(owner, layer, bounds, x, y, h, displayContext);
+                captions.put(owner, caption);
+                return caption;
+            }
+        }
+        CaptionLayout tracking = new CaptionLayout();
+        int[] lastOffset = {active() ? value(PILL_Y) : 0};
+        onRefresh(() -> {
+            int offset = active() ? value(PILL_Y) : 0;
+            if (offset == lastOffset[0]) return;
+            lastOffset[0] = offset;
+            List<Caption> snapshot;
+            synchronized (captions) { snapshot = new ArrayList<>(captions.values()); }
+            for (Caption caption : snapshot) caption.handler.post(() -> {
+                Object owner = caption.owner.get();
+                if (owner == null || captions.get(owner) != caption || !caption.layer.isValid()) return;
+                try {
+                    if (surface.get(owner) != caption.layer || mode.getInt(owner) != 1
+                            || !caption.bounds.equals(taskBounds.get(owner))) return;
+                    try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
+                        caption.position(transaction);
+                        transaction.apply();
+                        log("caption position offset=" + offset + " nativeY=" + caption.top
+                                + " frame=" + caption.bounds.height() + " thickness=" + caption.height);
+                    }
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    log("caption refresh unavailable " + e.getClass().getSimpleName());
+                }
+            });
+        });
         Runnable layoutHit = firstHit("gesture_task_offset");
         hook(layout, chain -> {
             Object result = chain.proceed();
             Object decoration = chain.getThisObject(), layoutResult = chain.getArg(0);
-            if (!active() || !custom(PILL_Y) || mode.getInt(decoration) != 1 || root.get(layoutResult) == null) return result;
+            if (mode.getInt(decoration) != 1 || root.get(layoutResult) == null) return result;
             Object host = viewHost.get(decoration);
             float surfaceScale = scale.getFloat(decoration);
             if (host == null || !(surfaceScale > 0) || !Float.isFinite(surfaceScale)) return result;
             float height = ((Float) surfaceHeight.invoke(host)).intValue() / surfaceScale;
-            if (positionTaskPill((SurfaceControl.Transaction) chain.getArg(1),
+            Caption caption = tracking.remember(decoration,
                     (SurfaceControl) surface.get(decoration), (Rect) taskBounds.get(decoration),
-                    x.getInt(layoutResult), y.getInt(layoutResult), height, (Context) viewContext.get(decoration)))
+                    x.getInt(layoutResult), y.getInt(layoutResult), height, (Context) viewContext.get(decoration));
+            if (caption != null && active() && custom(PILL_Y)) {
+                caption.position((SurfaceControl.Transaction) chain.getArg(1));
                 layoutHit.run();
+            }
             return result;
         });
         register("gesture_task_resize_offset", () -> {
@@ -425,7 +587,7 @@ final class AppearanceHooks {
                 Object result = chain.proceed();
                 float requestedScale = (Float) chain.getArg(2);
                 float surfaceScale = (Float) chain.getArg(3);
-                if (!active() || !custom(PILL_Y) || mode.getInt(decoration) != 1 || Math.abs(previousScale - requestedScale) < 1e-6f
+                if (mode.getInt(decoration) != 1 || Math.abs(previousScale - requestedScale) < 1e-6f
                         || !(surfaceScale > 0) || !Float.isFinite(surfaceScale)) return result;
                 Object host = viewHost.get(decoration), layoutResult = currentLayout.get(decoration);
                 Rect bounds = (Rect) chain.getArg(1);
@@ -433,9 +595,13 @@ final class AppearanceHooks {
                 float rawHeight = (Float) surfaceHeight.invoke(host);
                 float originalX = (bounds.width() - (Float) surfaceWidth.invoke(host)) / 2;
                 float originalY = bounds.height() - ((Integer) captionHeight.invoke(decoration) + rawHeight / surfaceScale) / 2;
-                if (positionTaskPill((SurfaceControl.Transaction) chain.getArg(0),
+                Caption caption = tracking.remember(decoration,
                         (SurfaceControl) surface.get(decoration), bounds, originalX, originalY,
-                        (int) rawHeight / surfaceScale, (Context) viewContext.get(decoration))) resizeHit.run();
+                        (int) rawHeight / surfaceScale, (Context) viewContext.get(decoration));
+                if (caption != null && active() && custom(PILL_Y)) {
+                    caption.position((SurfaceControl.Transaction) chain.getArg(0));
+                    resizeHit.run();
+                }
                 return result;
             });
         });
@@ -449,12 +615,15 @@ final class AppearanceHooks {
             Runnable homeHit = firstHit("gesture_home_offset");
             hook(homeAnimation, chain -> {
                 Object decoration = homeDecoration.get();
-                if (decoration == null || !active() || !custom(PILL_Y)) return chain.proceed();
+                if (decoration == null) return chain.proceed();
                 Rect bounds = (Rect) taskBounds.get(decoration);
                 Context context = (Context) viewContext.get(decoration);
                 float height = ((Float) chain.getArg(4)).intValue();
                 if (bounds == null || context == null || !(height > 0 && height <= bounds.height()))
                     return chain.proceed();
+                tracking.remember(decoration, (SurfaceControl) chain.getArg(0), bounds,
+                        (Float) chain.getArg(1), (Float) chain.getArg(2), height, context);
+                if (!active() || !custom(PILL_Y)) return chain.proceed();
                 float density = context.getResources().getDisplayMetrics().density;
                 float targetY = Appearance.pillTop((Float) chain.getArg(2), height, bounds.height(), value(PILL_Y), density);
                 homeHit.run();
@@ -471,14 +640,5 @@ final class AppearanceHooks {
                 }
             });
         });
-    }
-
-    private boolean positionTaskPill(SurfaceControl.Transaction transaction, SurfaceControl surface, Rect bounds,
-            float x, float origin, float height, Context viewContext) {
-        if (surface == null || !surface.isValid() || bounds == null || !(height > 0 && height <= bounds.height())
-                || viewContext == null) return false;
-        float density = viewContext.getResources().getDisplayMetrics().density;
-        transaction.setPosition(surface, x, Appearance.pillTop(origin, height, bounds.height(), value(PILL_Y), density));
-        return true;
     }
 }

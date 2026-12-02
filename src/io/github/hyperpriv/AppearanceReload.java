@@ -11,7 +11,7 @@ final class AppearanceReload {
     enum Target {
         SYSTEM_UI(Appearance.SYSTEM_UI, "重载系统界面",
                 "需要 Root 授权。系统界面会短暂消失，恢复后应用已保存的外观设置。"),
-        HOME(Appearance.HOME, "重启系统桌面", "小米桌面会重新打开并加载图标大小。需要 Root 授权。");
+        HOME(Appearance.HOME, "重启系统桌面", "小米桌面会重新打开并加载桌面设置。需要 Root 授权。");
 
         final String pkg, title, description;
 
