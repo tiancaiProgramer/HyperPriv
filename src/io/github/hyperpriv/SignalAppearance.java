@@ -295,6 +295,24 @@ final class SignalAppearance {
             if (closed == null || !onDisplay(closed, displayId))
                 return chain.proceed();
 
+            float progress = (Float) chain.getArg(0);
+            if (status == 0 && hooks.value(SIGNAL) == Appearance.DUO_CAPSULE_SIGNAL_STYLE
+                    && expanded != null && progress >= 0f && progress < 1f) {
+                Object result = chain.proceed();
+                // On-screen centers include the ROM's burn-in and landscape offsets. The stock
+                // animation adds those to its travel distance, so align the two icon rows after it runs.
+                float closedX = centerX(closed, location);
+                float closedY = centerY(closed, location);
+                float openX = centerX(expanded, location) - expandedBar.getTranslationX();
+                float openY = centerY(expanded, location) - expandedBar.getTranslationY();
+                float targetX = closedX + (openX - closedX) * progress;
+                float targetY = closedY + (openY - closedY) * progress;
+                alignDuoRow(expandedBar, expanded, targetX, targetY, location);
+                if (moving != null) alignDuoRow(transitionBar, moving, targetX, targetY, location);
+                hit.run();
+                return result;
+            }
+
             float closedX = centerX(closed, location);
             float movingX = moving == null ? 0 : centerX(moving, location) - transitionBar.getTranslationX();
             float referenceX = expanded == null ? movingX : centerX(expanded, location) - expandedBar.getTranslationX();
@@ -345,6 +363,18 @@ final class SignalAppearance {
     private float centerX(View image, int[] location) {
         image.getLocationOnScreen(location);
         return location[0] + (image.getWidth() + capsuleLeftInsets.getOrDefault(image, 0)) / 2f;
+    }
+
+    private static float centerY(View view, int[] location) {
+        view.getLocationOnScreen(location);
+        return location[1] + view.getHeight() / 2f;
+    }
+
+    private void alignDuoRow(View row, View anchor, float x, float y, int[] location) {
+        float dx = x - centerX(anchor, location);
+        float dy = y - centerY(anchor, location);
+        if (dx != 0f) row.setTranslationX(row.getTranslationX() + dx);
+        if (dy != 0f) row.setTranslationY(row.getTranslationY() + dy);
     }
 
     private static boolean onDisplay(View view, int displayId) {

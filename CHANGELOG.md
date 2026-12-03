@@ -1,3 +1,7 @@
+# 0.4.9-r3 / versionCode 148 · 正式版
+
+- 修复从右上角收起控制中心后，Duo 胶囊停住又向右移动的问题。小米 15 EU 连续记录的 11 次收起均回到下拉前的位置。[实测范围](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r3)
+
 # 0.4.9-r2 / versionCode 146 · 正式版
 
 - 优化 Duo 胶囊内时间和电量的大字号显示。MIX Fold 3 外屏双 125% 下，满电数字中两个 0 的可见高度由 19 像素增至 24 像素。[实测范围](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r2)
