@@ -1,6 +1,6 @@
 # HyperPriv
 
-当前正式版为 **0.4.8 / versionCode 131**。本版更新了状态栏 Duo 图标、手势小白条贴底和最近任务真实内存。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.8) · [图例与验证范围](RELEASE-NOTES.md)
+当前正式版为 **0.4.9 / versionCode 144**。Duo 胶囊支持圈内时钟、跟随系统字体、整体和文字分别缩放，并修复了桌面图标缩放上限可能显示为 100% 的问题。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9) · [设置说明与实测范围](RELEASE-NOTES.md)
 
 0.4.7 / versionCode 90。状态栏、控制中心和充电标记的更新与实测范围见 [v0.4.7 发布说明](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.7)。
 

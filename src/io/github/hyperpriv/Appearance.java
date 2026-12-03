@@ -13,6 +13,13 @@ final class Appearance {
     private static final int LEGACY_DUO_THICK_SIGNAL_STYLE = 6;
     static final int DUO_CAPSULE_SIGNAL_STYLE = 7;
     static final int CLOCK_STATUS_END = 4;
+    static final int LEGACY_CLOCK_CAPSULE = 5;
+    static final int PREVIEW_CLOCK_INSIDE_CAPSULE = 6;
+
+    static boolean legacyCapsuleClock(int position) {
+        return position == LEGACY_CLOCK_CAPSULE || position == PREVIEW_CLOCK_INSIDE_CAPSULE;
+    }
+
     static final String SYSTEM_UI = "com.android.systemui";
     static final String HOME = "com.miui.home";
     static final String CAMERA = "com.android.camera";
@@ -62,7 +69,9 @@ final class Appearance {
         CUTOUT_RING_PERCENT("显示电量百分比", "关闭", "开启"),
         CUTOUT_RING_GAP("圆环离挖孔的距离", 0, 5, 0, " dp"),
         CUTOUT_RING_STROKE("圆环粗细", 1, 4, 2, " dp"),
-        SIGNAL_BOLD("加粗信号样式", "关闭", "开启");
+        SIGNAL_BOLD("加粗信号样式", "关闭", "开启"),
+        CAPSULE_SCALE("胶囊整体缩放", 75, 125, 100, "%"),
+        CAPSULE_TEXT_SCALE("胶囊内文字大小", 75, 125, 100, "%");
 
         static final Value[] ALL = values();
         final String key, label, unit;
@@ -92,6 +101,7 @@ final class Appearance {
             if (this == BATTERY && value == LEGACY_BATTERY_FRAME_STYLE) return BATTERY_PERCENT_STYLE;
             // Keep the former centered position mapped to the system default.
             if (this == CLOCK_POSITION && value == 3) return initial;
+            if (this == CLOCK_POSITION && legacyCapsuleClock(value)) return CLOCK_STATUS_END;
             return value < min || value > max || (this == NOTIFICATIONS && value > 0 && value < 4)
                     || ((this == CLOCK_SIZE || this == SPEED_SIZE) && value > 0 && value < 7)
                     ? initial : value;
@@ -127,12 +137,13 @@ final class Appearance {
         return mode == DUO_SIGNAL_STYLE || mode == LEGACY_DUO_THICK_SIGNAL_STYLE || mode == DUO_CAPSULE_SIGNAL_STYLE;
     }
 
-    static int capsuleSlotWidth(int portraitWidth, int iconHeight, int fallbackWidth) {
+    static int capsuleSlotWidth(int portraitWidth, int iconHeight, int fallbackWidth, int scale) {
         // A 105 px slot on the 1080 px Fold cover produces a 103 × 41 px visible capsule.
         int preferred = portraitWidth > 0 ? Math.round(portraitWidth * (105f / 1080f)) : fallbackWidth;
         // Match the drawable's vertical fit. Reserve space for the dots and stroke at both edges.
-        if (iconHeight > 0) preferred = Math.min(preferred, Math.round(iconHeight * 1.88f));
-        return Math.max(1, preferred);
+        int limit = iconHeight > 0 ? Math.round(iconHeight * 1.88f) : Integer.MAX_VALUE;
+        int baseline = Math.min(preferred, limit);
+        return Math.max(1, Math.min(limit, Math.round(baseline * scale / 100f)));
     }
 
     static boolean legacySignalBold(int mode) {

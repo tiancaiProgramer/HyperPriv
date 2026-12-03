@@ -42,9 +42,9 @@ final class SignalGlyph extends Drawable {
     private final PathMeasure capsuleMeasure = new PathMeasure();
     private Style style;
     private boolean quickCharging;
-    private String percentage, networkType, secondaryNetworkType;
-    private boolean airplaneMode, hideNetworkType;
-    private int first, second, wifi, battery, batteryStatus, color, size, duoWidth, badgeSpace;
+    private String percentage, percentageWithUnit, networkType, secondaryNetworkType;
+    private boolean airplaneMode;
+    private int first, second, wifi, battery, batteryStatus, color, size, duoWidth, badgeSpace, textScale;
     private float gap, offset;
     private ColorFilter filter;
     int originalImageAlpha;
@@ -68,24 +68,36 @@ final class SignalGlyph extends Drawable {
         typePaint.setTextAlign(Paint.Align.CENTER);
     }
 
+    private String clockText;
+
     void update(Style style, int first, int second, int wifi, int battery, int batteryStatus, int color, ColorFilter filter,
                 Rect bounds, int size, float gap, float offset, String networkType, int duoWidth, int badgeSpace,
-                boolean quickCharging, String secondaryNetworkType, boolean airplaneMode, boolean hideNetworkType) {
-        if (this.style == style && this.first == first && this.second == second && this.wifi == wifi
+                boolean quickCharging, String secondaryNetworkType, boolean airplaneMode, int textScale, String clockText,
+                Typeface clockTypeface) {
+        Typeface font = style.capsule() ? clockTypeface : PERCENT_FONT;
+        if (typePaint.getTypeface() == font && this.style == style && this.first == first && this.second == second && this.wifi == wifi
                 && this.battery == battery && this.batteryStatus == batteryStatus
                 && this.quickCharging == quickCharging && this.color == color
                 && this.filter == filter && this.size == size
                 && this.gap == gap && this.offset == offset
                 && java.util.Objects.equals(this.networkType, networkType)
                 && java.util.Objects.equals(this.secondaryNetworkType, secondaryNetworkType)
-                && this.airplaneMode == airplaneMode && this.hideNetworkType == hideNetworkType
+                && this.airplaneMode == airplaneMode && this.textScale == textScale
+                && java.util.Objects.equals(this.clockText, clockText)
                 && this.duoWidth == duoWidth && this.badgeSpace == badgeSpace
                 && getBounds().equals(bounds)) return;
+        if (typePaint.getTypeface() != font) {
+            typePaint.setTypeface(font);
+            percentPaint.setTypeface(font);
+        }
         this.style = style;
         this.first = first;
         this.second = second;
         this.wifi = wifi;
-        if (style.combined() && (percentage == null || this.battery != battery)) percentage = Integer.toString(battery);
+        if (style.combined() && (percentage == null || this.battery != battery)) {
+            percentage = Integer.toString(battery);
+            percentageWithUnit = percentage + "%";
+        }
         this.battery = battery;
         this.batteryStatus = batteryStatus;
         this.quickCharging = quickCharging;
@@ -97,7 +109,8 @@ final class SignalGlyph extends Drawable {
         this.networkType = networkType;
         this.secondaryNetworkType = secondaryNetworkType;
         this.airplaneMode = airplaneMode;
-        this.hideNetworkType = hideNetworkType;
+        this.textScale = textScale;
+        this.clockText = clockText;
         this.duoWidth = duoWidth;
         this.badgeSpace = badgeSpace;
         setBounds(bounds);
@@ -284,28 +297,61 @@ final class SignalGlyph extends Drawable {
 
         paint.setColorFilter(filter);
         paint.setStyle(Paint.Style.FILL);
-        boolean centerBattery = hideNetworkType && !airplaneMode;
-        float typeX = x - span * (centerBattery ? .63f : .39f);
+        String main = !airplaneMode ? networkType : null;
+        String other = !airplaneMode && second >= 0 ? secondaryNetworkType : null;
+        boolean batteryOnly = !airplaneMode && main == null && other == null;
+        float typeX = x - span * .40f;
         float spacing = span * .195f;
         float dotRadius = radius * (bold ? .151f : .135f);
-        if (airplaneMode) {
-            drawCapsuleDots(canvas, x, top, spacing, dotRadius, 0);
-            drawCapsuleDots(canvas, x, bottom, spacing, dotRadius, 0);
-            drawCapsulePlane(canvas, typeX, y, Math.min(radius * .60f, baseSpan * .29f));
-        } else {
-            boolean dualSim = second >= 0;
-            if (first >= 0 || networkType != null || dualSim)
-                drawCapsuleDots(canvas, x, top, spacing, dotRadius, first);
-            if (dualSim) drawCapsuleDots(canvas, x, bottom, spacing, dotRadius, second);
-            float typeSize = radius * (dualSim ? .9f : 1.20f);
-            float available = baseSpan * .55f;
-            if (networkType != null)
-                drawNetworkLabel(canvas, networkType, typeX, y + (dualSim ? -radius * .40f : 0), typeSize, available);
-            if (secondaryNetworkType != null)
-                drawNetworkLabel(canvas, secondaryNetworkType, typeX, y + radius * .40f, typeSize, available);
+        if (airplaneMode || first >= 0 || second >= 0)
+            drawCapsuleDots(canvas, x, top, spacing, dotRadius, airplaneMode ? 0 : first);
+        if (airplaneMode || second >= 0) {
+            drawCapsuleDots(canvas, x, bottom, spacing, dotRadius, airplaneMode ? 0 : second);
+        } else if (first >= 0) {
+            ink(true);
+            canvas.drawLine(x - arcEnd, bottom, x + arcEnd, bottom, paint);
         }
-        float batteryX = centerBattery ? x : x + span * .38f;
-        drawDuoPercent(canvas, batteryX, y, Math.min(radius * 4f, baseSpan * 1.56f));
+
+        float factor = textScale / 100f;
+        if (clockText != null && !airplaneMode) {
+            float size = radius * 1.45f * factor;
+            // Keep a fixed gutter across the midpoint, even at 23:59 and 100% battery.
+            float outerHalfWidth = span + paint.getStrokeWidth() / 2;
+            float columnCenter = outerHalfWidth / 2;
+            float arcInset = paint.getStrokeWidth() + radius * .134f;
+            float clockStart = x - outerHalfWidth + arcInset + radius * .09f;
+            float clockEnd = x - radius * .07f;
+            fitNetworkLabel(clockText, size, clockEnd - clockStart);
+            fitNetworkLabel(percentage, typePaint.getTextSize(), span * .69f);
+            float baseline = y - (typePaint.ascent() + typePaint.descent()) / 2;
+            canvas.drawText(clockText, (clockStart + clockEnd) / 2, baseline, typePaint);
+            canvas.drawText(percentage, x + columnCenter, baseline, typePaint);
+            return;
+        }
+        if (second >= 0 && !airplaneMode && !batteryOnly) {
+            // The original two-SIM capsule reserves the left column for two small badges.
+            float labelX = x - span * .39f;
+            float labelSize = radius * Math.min(1.08f, .90f * factor);
+            float row = radius * (.40f + Math.max(0f, factor - 1f) * .16f);
+            if (main != null) drawNetworkLabel(canvas, main, labelX, y - row, labelSize, baseSpan * .55f);
+            if (other != null) drawNetworkLabel(canvas, other, labelX, y + row, labelSize, baseSpan * .55f);
+            drawDuoPercent(canvas, x + span * .38f, y, Math.min(radius * 4f, baseSpan * 1.56f));
+            return;
+        }
+
+        String power = batteryOnly ? percentageWithUnit : percentage;
+        float powerX = batteryOnly ? x : x + span * .40f;
+        float powerSpace = span * (batteryOnly ? 1.65f : .74f);
+        fitNetworkLabel(power, radius * 1.45f * factor, powerSpace);
+        float size = typePaint.getTextSize();
+        float typeSpace = span * .73f;
+        if (airplaneMode) drawCapsulePlane(canvas, typeX, y, Math.min(radius * .60f, baseSpan * .29f));
+        else if (main != null) {
+            fitNetworkLabel(main, size, typeSpace);
+            size = typePaint.getTextSize();
+            drawNetworkLabel(canvas, main, typeX, y, size, typeSpace);
+        }
+        drawNetworkLabel(canvas, power, powerX, y, size, powerSpace);
     }
 
     private void drawCapsulePlane(Canvas canvas, float x, float y, float scale) {
@@ -425,6 +471,12 @@ final class SignalGlyph extends Drawable {
         float available = diameter * .58f;
         if (boldCapsule) available -= percentPaint.getStrokeWidth();
         if (maxTextWidth > available) percentPaint.setTextSize(size * available / maxTextWidth);
+        if (style.capsule() && textScale != 100) {
+            float scaled = percentPaint.getTextSize() * textScale / 100f;
+            float limit = (diameter * .69f - (boldCapsule ? percentPaint.getStrokeWidth() : 0))
+                    * size / maxTextWidth;
+            percentPaint.setTextSize(Math.min(scaled, limit));
+        }
         percentPaint.getFontMetrics(percentMetrics);
         canvas.drawText(percentage, x, y - (percentMetrics.ascent + percentMetrics.descent) / 2, percentPaint);
     }

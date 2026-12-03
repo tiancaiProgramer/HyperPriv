@@ -29,14 +29,24 @@ final class Settings {
         SharedPreferences.Editor editor=prefs.edit();
         int removed=removeObsolete(prefs,editor,local);
         String clockPosition=Appearance.Value.CLOCK_POSITION.key;
-        if(Integer.valueOf(3).equals(prefs.getAll().get(clockPosition))){
+        int storedClock=rawAppearance(prefs,Appearance.Value.CLOCK_POSITION);
+        if(storedClock==3){
             editor.remove(clockPosition);
+            removed++;
+        }else if(Appearance.legacyCapsuleClock(storedClock)){
+            editor.putInt(clockPosition,Appearance.CLOCK_STATUS_END);
             removed++;
         }
         if(legacyDuoEnabled(prefs)||Appearance.legacySignalBold(rawAppearance(prefs,Appearance.Value.SIGNAL))){
             editor.putInt(Appearance.Value.SIGNAL.key,appearance(prefs,Appearance.Value.SIGNAL));
             if(!prefs.contains(Appearance.Value.SIGNAL_BOLD.key))
                 editor.putInt(Appearance.Value.SIGNAL_BOLD.key,appearance(prefs,Appearance.Value.SIGNAL_BOLD));
+            removed++;
+        }
+        if(local&&!prefs.contains(Appearance.Value.CAPSULE_SCALE.key)
+                &&appearance(prefs,Appearance.Value.SIGNAL)==Appearance.DUO_CAPSULE_SIGNAL_STYLE
+                &&prefs.contains(Appearance.Value.SIGNAL_SIZE.key)){
+            editor.putInt(Appearance.Value.CAPSULE_SCALE.key,readAppearance(prefs,Appearance.Value.SIGNAL_SIZE));
             removed++;
         }
         int battery=appearance(prefs,Appearance.Value.BATTERY);

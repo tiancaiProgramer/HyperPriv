@@ -267,7 +267,7 @@ public final class MainActivity extends Activity {
         if(match==AppearanceSupport.Match.EXACT){
             switch(key){
                 case Appearance.WATERMARK: note="在相机中正常下载，HyperPriv 自动保留已下载完整的限定水印。设置后重新打开相机。";break;
-                case Appearance.ICONS: note="上限按当前屏幕的桌面网格计算。首次使用先回到桌面，保存后重启系统桌面。";break;
+                case Appearance.ICONS: note="保存后重启系统桌面，按当前屏幕的桌面网格限制实际大小。";break;
                 case Appearance.GESTURE: note="需在系统设置中显示手势提示线。位置调整随保存生效；若未刷新，可点「重载系统界面」。";break;
                 default: note="勾选系统界面作用域，保存后点「重载系统界面」。";
             }
@@ -343,7 +343,12 @@ public final class MainActivity extends Activity {
         appearanceOptions(group,Appearance.Value.SIGNAL);
         LinearLayout signalTuning=vertical();
         group.addView(signalTuning);
-        appearanceOptions(signalTuning,Appearance.Value.SIGNAL_BOLD,Appearance.Value.SIGNAL_SIZE,Appearance.Value.SIGNAL_Y);
+        appearanceOptions(signalTuning,Appearance.Value.SIGNAL_BOLD);
+        LinearLayout regularTuning=vertical(),capsuleTuning=vertical();
+        signalTuning.addView(regularTuning);
+        signalTuning.addView(capsuleTuning);
+        appearanceOptions(regularTuning,Appearance.Value.SIGNAL_SIZE,Appearance.Value.SIGNAL_Y);
+        appearanceOptions(capsuleTuning,Appearance.Value.CAPSULE_SCALE,Appearance.Value.CAPSULE_TEXT_SCALE);
         LinearLayout signalGap=vertical();
         signalTuning.addView(signalGap);
         appearanceOptions(signalGap,Appearance.Value.SIGNAL_GAP);
@@ -385,6 +390,9 @@ public final class MainActivity extends Activity {
             int signal=appearanceValue(Appearance.Value.SIGNAL);
             signalTuning.setVisibility(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SIGNAL)
                     &&signal!=0?View.VISIBLE:View.GONE);
+            boolean capsule=signal==Appearance.DUO_CAPSULE_SIGNAL_STYLE;
+            regularTuning.setVisibility(capsule?View.GONE:View.VISIBLE);
+            capsuleTuning.setVisibility(capsule?View.VISIBLE:View.GONE);
             signalGap.setVisibility(duo?View.GONE:View.VISIBLE);
             separate.setVisibility(duo?View.GONE:View.VISIBLE);
             duoIndicators.setVisibility(duo?View.VISIBLE:View.GONE);
@@ -480,6 +488,8 @@ public final class MainActivity extends Activity {
             }
             int stored=appearanceValue(value);
             String title=choices[stored];
+            if(value==Appearance.Value.CLOCK_POSITION && stored==Appearance.CLOCK_STATUS_END)
+                title=rightClockTitle();
             if(nativeBattery&&stored==0){
                 int systemValue=NativeBatteryStyle.current(this);
                 for(NativeBatteryStyle style:systemStyles)
@@ -500,9 +510,14 @@ public final class MainActivity extends Activity {
                 for(NativeBatteryStyle style:systemStyles)
                     if(style.systemValue==systemValue){selected=-1-style.ordinal();break;}
             }
+            List<String> visibleTitles=titles;
+            if(value==Appearance.Value.CLOCK_POSITION){
+                visibleTitles=new ArrayList<>(titles);
+                visibleTitles.set(indices.indexOf(Appearance.CLOCK_STATUS_END),rightClockTitle());
+            }
             new android.app.AlertDialog.Builder(this)
                 .setTitle(value.label)
-                .setSingleChoiceItems(titles.toArray(new String[0]),indices.indexOf(selected),(dialog,index)->{
+                .setSingleChoiceItems(visibleTitles.toArray(new String[0]),indices.indexOf(selected),(dialog,index)->{
                     int choice=indices.get(index);
                     if(nativeBattery&&choice<0)
                         applyNativeBatteryStyle(systemStyles[-1-choice]);
@@ -512,6 +527,11 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton("取消",null).show();
         });
+    }
+    private String rightClockTitle(){
+        return RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SIGNAL)
+                &&appearanceValue(Appearance.Value.SIGNAL)==Appearance.DUO_CAPSULE_SIGNAL_STYLE
+                ?"胶囊／靠右":Appearance.Value.CLOCK_POSITION.choices[Appearance.CLOCK_STATUS_END];
     }
     private String[] appearanceChoices(Appearance.Value value,boolean nativeBattery){
         String[] options=value.choices.clone();
@@ -613,6 +633,7 @@ public final class MainActivity extends Activity {
         slider.setProgressTintList(ColorStateList.valueOf(ACCENT));
         slider.setThumbTintList(ColorStateList.valueOf(ACCENT));
         row.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));
+        TextView scaleLimit=value==Appearance.Value.HOME_SCALE?label(row,"",12,MUTED,false):null;
         TextView reset=label(row,"恢复默认",12,ACCENT,false);
         reset.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);reset.setMinHeight(dp(32));
         reset.setFocusable(true);
@@ -632,7 +653,10 @@ public final class MainActivity extends Activity {
             if(!slider.isPressed()){
                 int displayed=stored;
                 if(value==Appearance.Value.HOME_SCALE){
-                    int cap=HomeScaleProvider.current(this);
+                    int measured=HomeScaleProvider.current(this);
+                    int cap=measured>0?measured:value.max;
+                    scaleLimit.setText(measured>0?"当前桌面网格上限 "+cap+"%"
+                            :"等待桌面上报网格，可先预设至 "+cap+"%。");
                     slider.setMax(cap-value.min);
                     displayed=Math.min(stored,cap);
                 }
@@ -646,7 +670,8 @@ public final class MainActivity extends Activity {
         if(appearanceValue(value)==selected)return;
         Settings.setAppearance(this,value,selected);
         boolean live=value==Appearance.Value.TOP_BAR_PERCENT||value==Appearance.Value.SIGNAL_BOLD
-                ||((value==Appearance.Value.MOBILE_TYPE||value==Appearance.Value.SIGNAL_SIZE)
+                ||((value==Appearance.Value.MOBILE_TYPE||value==Appearance.Value.CAPSULE_SCALE
+                    ||value==Appearance.Value.CAPSULE_TEXT_SCALE)
                     &&appearanceValue(Appearance.Value.SIGNAL)==Appearance.DUO_CAPSULE_SIGNAL_STYLE)
                 ||(value==Appearance.Value.MOBILE_HD&&isDuoSelected())
                 ||value.name().startsWith("PILL_");

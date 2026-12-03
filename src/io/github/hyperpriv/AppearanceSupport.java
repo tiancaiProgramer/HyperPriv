@@ -75,6 +75,7 @@ final class AppearanceSupport {
             switch (value) {
                 case NOTIFICATIONS: return NOTIFICATION_LIMIT;
                 case SIGNAL: case SIGNAL_SIZE: case SIGNAL_GAP: case SIGNAL_Y: case SIGNAL_BOLD:
+                case CAPSULE_SCALE: case CAPSULE_TEXT_SCALE:
                 case MOBILE_TYPE: case MOBILE_HD: case MOBILE_ACTIVITY: return MOBILE_INDICATORS;
                 case NETWORK_ORDER: return NETWORK_ORDER;
                 case CHARGE_MARK: return BATTERY_STYLE;

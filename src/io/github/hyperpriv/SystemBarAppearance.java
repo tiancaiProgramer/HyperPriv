@@ -5,6 +5,7 @@ import static io.github.hyperpriv.AppearanceHooks.dp;
 import static io.github.hyperpriv.AppearanceSupport.*;
 
 import android.content.Context;
+import android.graphics.Typeface;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.format.DateFormat;
@@ -15,6 +16,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import io.github.libxposed.api.XposedInterface.Chain;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.text.SimpleDateFormat;
@@ -32,6 +34,7 @@ final class SystemBarAppearance {
     private final WeakHashMap<TextView, Float> originalClockSizes = new WeakHashMap<>();
     private final WeakHashMap<View, Integer> cameraRingEdges = new WeakHashMap<>();
     private NetworkSpeedAppearance networkSpeed;
+    private WeakReference<TextView> fontSource = new WeakReference<>(null);
     private Locale clockLocale;
     private boolean clock24;
     private SimpleDateFormat clockFormat;
@@ -301,7 +304,13 @@ final class SystemBarAppearance {
         });
     }
 
+    Typeface statusClockTypeface() {
+        TextView clock = fontSource.get();
+        return clock == null ? Typeface.DEFAULT : clock.getTypeface();
+    }
+
     private void refreshClock(TextView clock) {
+        if (fontSource.get() != clock) fontSource = new WeakReference<>(clock);
         boolean active = hooks.active();
         if (active && (hooks.custom(CLOCK_SECONDS) || hooks.custom(CLOCK_DATE))) renderTime(clock);
         if (active && hooks.custom(CLOCK_SIZE)) {

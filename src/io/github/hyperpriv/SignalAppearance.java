@@ -79,6 +79,7 @@ final class SignalAppearance {
     private int batteryStatus = BatteryManager.BATTERY_STATUS_UNKNOWN;
     private boolean capsuleFastChargePower;
     private boolean airplaneMode;
+    private String capsuleClock;
 
     SignalAppearance(AppearanceHooks hooks, SystemBarAppearance bar) {
         this.hooks = hooks;
@@ -225,7 +226,7 @@ final class SignalAppearance {
                 reference = expandedReference;
             }
         }
-        return Appearance.capsuleSlotWidth(reference, height, Math.round(dp(view, SignalGlyph.CAPSULE_SLOT_WIDTH_DP)));
+        return Appearance.capsuleSlotWidth(reference, height, Math.round(dp(view, SignalGlyph.CAPSULE_SLOT_WIDTH_DP)), hooks.value(CAPSULE_SCALE));
     }
 
     private static int compactDisplayWidth(View view, int currentWidth) {
@@ -364,14 +365,35 @@ final class SignalAppearance {
     private void observeAirplaneMode() {
         Context context = hooks.context();
         airplaneMode = Global.getInt(context.getContentResolver(), Global.AIRPLANE_MODE_ON, 0) != 0;
+        IntentFilter filter = new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+        if (hooks.value(SIGNAL) == Appearance.DUO_CAPSULE_SIGNAL_STYLE
+                && hooks.value(CLOCK_POSITION) == Appearance.CLOCK_STATUS_END) {
+            filter.addAction(Intent.ACTION_TIME_TICK);
+            filter.addAction(Intent.ACTION_TIME_CHANGED);
+            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            filter.addAction(Intent.ACTION_LOCALE_CHANGED);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+        }
         context.registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context receiverContext, Intent intent) {
-                boolean enabled = Global.getInt(receiverContext.getContentResolver(), Global.AIRPLANE_MODE_ON, 0) != 0;
-                if (airplaneMode == enabled) return;
-                airplaneMode = enabled;
+                if (Intent.ACTION_AIRPLANE_MODE_CHANGED.equals(intent.getAction())) {
+                    boolean enabled = Global.getInt(receiverContext.getContentResolver(), Global.AIRPLANE_MODE_ON, 0) != 0;
+                    if (airplaneMode == enabled) return;
+                    airplaneMode = enabled;
+                }
+                capsuleClock = null;
                 for (ViewGroup group : groups.keySet()) group.postInvalidateOnAnimation();
             }
-        }, new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED));
+        }, filter);
+    }
+
+    private String capsuleTime() {
+        if (capsuleClock == null) {
+            boolean fullDay = android.text.format.DateFormat.is24HourFormat(hooks.context());
+            capsuleClock = android.text.format.DateFormat.format(fullDay ? "HH:mm" : "h:mm",
+                    System.currentTimeMillis()).toString();
+        }
+        return capsuleClock;
     }
 
     private boolean isAirplaneIcon(View view) {
@@ -807,6 +829,10 @@ final class SignalAppearance {
             if (!showGlyph(target, style, firstLevel, secondLevel, wifiLevel,
                     batteryLevel, batteryStatus, color, label, fast,
                     secondaryLabel, capsuleFlight)) return null;
+            if (style.capsule() && !capsuleFlight && hooks.value(CLOCK_POSITION) == Appearance.CLOCK_STATUS_END) {
+                View phone = SystemBarAppearance.phoneBar(target);
+                if (phone != null) collapse(bar.child(phone, "clock"));
+            }
 
             for (int i = 0; i < container.getChildCount(); i++) {
                 View icon = container.getChildAt(i);
@@ -961,9 +987,11 @@ final class SignalAppearance {
             }
             glyph.moveToOverlay(overlay);
             glyph.update(style, first, second, wifi, battery, batteryStatus, color, filter, drawBounds,
-                    hooks.value(SIGNAL_SIZE), dp(anchor, hooks.value(SIGNAL_GAP)),
-                    dp(anchor, hooks.value(SIGNAL_Y)), networkType, duoWidth, badgeSpace, quickCharging,
-                    secondaryNetworkType, airplaneMode, style.capsule() && hooks.custom(MOBILE_TYPE));
+                    style.capsule() ? 100 : hooks.value(SIGNAL_SIZE), dp(anchor, hooks.value(SIGNAL_GAP)),
+                    style.capsule() ? 0 : dp(anchor, hooks.value(SIGNAL_Y)), networkType, duoWidth, badgeSpace, quickCharging,
+                    secondaryNetworkType, airplaneMode, style.capsule() ? hooks.value(CAPSULE_TEXT_SCALE) : 100,
+                    style.capsule() && !airplaneMode && hooks.value(CLOCK_POSITION) == Appearance.CLOCK_STATUS_END
+                            ? capsuleTime() : null, style.capsule() ? bar.statusClockTypeface() : null);
             currentGlyphs.add(anchor);
             return true;
         }

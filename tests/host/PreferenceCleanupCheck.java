@@ -52,6 +52,15 @@ public final class PreferenceCleanupCheck {
         require(Settings.appearance(oldClock.prefs(),Appearance.Value.CLOCK_POSITION)==0
                 &&Settings.cleanStoredKeys(oldClock.prefs(),true)&&oldClock.values.isEmpty(),
                 "former centered clock preference must be cleared and follow the system");
+        for(int oldPosition:new int[]{Appearance.CLOCK_STATUS_END,Appearance.LEGACY_CLOCK_CAPSULE,Appearance.PREVIEW_CLOCK_INSIDE_CAPSULE}){
+            Store clock=new Store();
+            clock.values.put(Appearance.Value.CLOCK_POSITION.key,oldPosition);
+            int position=Settings.appearance(clock.prefs(),Appearance.Value.CLOCK_POSITION);
+            require(position==Appearance.CLOCK_STATUS_END,"former capsule clock maps to the shared right clock option");
+            require(Settings.cleanStoredKeys(clock.prefs(),true)
+                    &&clock.values.get(Appearance.Value.CLOCK_POSITION.key).equals(Appearance.CLOCK_STATUS_END),
+                    "both former positions must persist as the same menu option");
+        }
         Store remote=new Store();remote.values.putAll(expected);remote.values.put("obsolete_fixture_text","old");
         remote.values.put("appearance_status_y",3);
         remote.values.put(Appearance.REFRESH_REQUEST,23);

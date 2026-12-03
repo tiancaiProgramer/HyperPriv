@@ -13,10 +13,13 @@ public final class CorePolicyCheck {
                 &&Appearance.pillTop(170,5,200,Appearance.Value.PILL_Y.max,1)==145
                 &&Appearance.pillTop(195,5,200,-12,2)==195,
                 "pill edge settings must use the current frame and keep the handle inside it");
-        require(Appearance.capsuleSlotWidth(1080, 80, 0) == 105
-                && Appearance.capsuleSlotWidth(1200, 100, 0) == 117
-                && Appearance.capsuleSlotWidth(1200, 40, 0) == 75
-                && Appearance.capsuleSlotWidth(0, 80, 99) == 99,
+        require(Appearance.capsuleSlotWidth(1080, 80, 0, 100) == 105
+                && Appearance.capsuleSlotWidth(1200, 100, 0, 100) == 117
+                && Appearance.capsuleSlotWidth(1200, 40, 0, 100) == 75
+                && Appearance.capsuleSlotWidth(1080, 80, 0, 125) == 131
+                && Appearance.capsuleSlotWidth(1080, 80, 0, 75) == 79
+                && Appearance.capsuleSlotWidth(1080, 40, 0, 125) == 75
+                && Appearance.capsuleSlotWidth(0, 80, 99, 100) == 99,
                 "Duo capsule scales from the Fold cover and fits the available icon height");
         require("5v".equals(Appearance.signalBadge(5,true))
                 &&"4v".equals(Appearance.signalBadge(4,true))

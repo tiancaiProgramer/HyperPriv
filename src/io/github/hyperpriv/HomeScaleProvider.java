@@ -35,9 +35,9 @@ public final class HomeScaleProvider extends ContentProvider {
 
     static int current(Context context) {
         String screen = profile(context);
-        if (screen == null) return Appearance.Value.HOME_SCALE.initial;
+        if (screen == null) return 0;
         SharedPreferences preferences = store(context);
-        if (preferences.contains(screen)) return preferences.getInt(screen, Appearance.Value.HOME_SCALE.initial);
+        if (preferences.contains(screen)) return preferences.getInt(screen, 0);
         // Older reports used the launcher's app-specific density, which can differ on the inner screen.
         String resolution = screen.substring(0, screen.indexOf('@') + 1);
         int fallback = Appearance.Value.HOME_SCALE.max + 1;
@@ -45,7 +45,7 @@ public final class HomeScaleProvider extends ContentProvider {
             if (entry.getKey().startsWith(resolution) && entry.getValue() instanceof Integer)
                 fallback = Math.min(fallback, (Integer) entry.getValue());
         }
-        return fallback <= Appearance.Value.HOME_SCALE.max ? fallback : Appearance.Value.HOME_SCALE.initial;
+        return fallback <= Appearance.Value.HOME_SCALE.max ? fallback : 0;
     }
 
     static void report(Context context, String profile, int limit) {
