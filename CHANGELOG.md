@@ -1,3 +1,7 @@
+# 0.4.9-r2 / versionCode 146 · 正式版
+
+- 优化 Duo 胶囊内时间和电量的大字号显示。MIX Fold 3 外屏双 125% 下，满电数字中两个 0 的可见高度由 19 像素增至 24 像素。[实测范围](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r2)
+
 # 0.4.9 / versionCode 144 · 正式版
 
 - Duo 胶囊新增「胶囊／靠右」时钟，飞行模式自动切换为独立右侧时钟。胶囊文字跟随系统状态栏时钟字体。

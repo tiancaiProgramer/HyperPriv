@@ -1,6 +1,6 @@
 # HyperPriv
 
-当前正式版为 **0.4.9 / versionCode 144**。Duo 胶囊支持圈内时钟、跟随系统字体、整体和文字分别缩放，并修复了桌面图标缩放上限可能显示为 100% 的问题。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9) · [设置说明与实测范围](RELEASE-NOTES.md)
+当前正式版为 **0.4.9-r2 / versionCode 146**。Duo 胶囊在大字号下会利用上下留白放大圈内时间和电量。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r2) · [实测效果与范围](RELEASE-NOTES.md)
 
 0.4.7 / versionCode 90。状态栏、控制中心和充电标记的更新与实测范围见 [v0.4.7 发布说明](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.7)。
 

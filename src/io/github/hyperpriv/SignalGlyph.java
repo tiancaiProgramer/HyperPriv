@@ -37,6 +37,7 @@ final class SignalGlyph extends Drawable {
     private final Paint typePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics percentMetrics = new Paint.FontMetrics();
     private final RectF arc = new RectF();
+    private final Rect clockInk = new Rect();
     private final Path bolt = new Path();
     private final Path capsuleSide = new Path(), capsuleProgress = new Path();
     private final PathMeasure capsuleMeasure = new PathMeasure();
@@ -324,8 +325,21 @@ final class SignalGlyph extends Drawable {
             fitNetworkLabel(clockText, size, clockEnd - clockStart);
             fitNetworkLabel(percentage, typePaint.getTextSize(), span * .69f);
             float baseline = y - (typePaint.ascent() + typePaint.descent()) / 2;
+            float fittedSize = typePaint.getTextSize();
+            int save = canvas.save();
+            if (factor > 1f && fittedSize > 0f && fittedSize < size) {
+                // When the columns fill first, use the space above and below both labels.
+                float extent = Math.max(clockInkExtent(clockText, baseline - y),
+                        clockInkExtent(percentage, baseline - y));
+                float clearance = radius - dotRadius - 1f;
+                if (extent > 0f && clearance > extent) {
+                    float gain = Math.min(factor, Math.min(size / fittedSize, clearance / extent));
+                    canvas.scale(1f, gain, x, y);
+                }
+            }
             canvas.drawText(clockText, (clockStart + clockEnd) / 2, baseline, typePaint);
             canvas.drawText(percentage, x + columnCenter, baseline, typePaint);
+            canvas.restoreToCount(save);
             return;
         }
         if (second >= 0 && !airplaneMode && !batteryOnly) {
@@ -352,6 +366,13 @@ final class SignalGlyph extends Drawable {
             drawNetworkLabel(canvas, main, typeX, y, size, typeSpace);
         }
         drawNetworkLabel(canvas, power, powerX, y, size, powerSpace);
+    }
+
+    private float clockInkExtent(String text, float baselineOffset) {
+        typePaint.getTextBounds(text, 0, text.length(), clockInk);
+        float extent = Math.max(Math.abs(baselineOffset + clockInk.top),
+                Math.abs(baselineOffset + clockInk.bottom));
+        return style == Style.CAPSULE_THICK ? extent + typePaint.getStrokeWidth() / 2 : extent;
     }
 
     private void drawCapsulePlane(Canvas canvas, float x, float y, float scale) {
