@@ -77,7 +77,7 @@ final class SignalAppearance {
     private int duoExpansionDisplay = -1;
     private int batteryLevel = -1;
     private int batteryStatus = BatteryManager.BATTERY_STATUS_UNKNOWN;
-    private boolean capsuleFastChargePower;
+    private boolean capsulePowerAllowsFastCharge;
     private boolean airplaneMode;
     private String capsuleClock;
 
@@ -438,20 +438,27 @@ final class SignalAppearance {
         int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
         int next = scale > 0 && rawLevel >= 0 && rawLevel <= scale ? Math.round(100f * rawLevel / scale) : -1;
         int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
-        boolean plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        int source = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        boolean plugged = source != 0;
         if (!plugged && status == BatteryManager.BATTERY_STATUS_FULL)
             status = BatteryManager.BATTERY_STATUS_DISCHARGING;
         // HyperOS can set mQuickCharging for standard 5 V / 1.5 A USB power.
         int microamps = intent.getIntExtra("max_charging_current", -1);
         int microvolts = intent.getIntExtra("max_charging_voltage", -1);
         boolean fastChargePower = plugged && status == BatteryManager.BATTERY_STATUS_CHARGING
-                && microamps > 0 && microvolts > 0 && (long) microamps * microvolts > FAST_CHARGE_FLOOR_PICOWATTS;
-        if (next == batteryLevel && status == batteryStatus && capsuleFastChargePower == fastChargePower)
+                && allowsFastCharge(source, microamps, microvolts);
+        if (next == batteryLevel && status == batteryStatus && capsulePowerAllowsFastCharge == fastChargePower)
             return false;
         batteryLevel = next;
         batteryStatus = status;
-        capsuleFastChargePower = fastChargePower;
+        capsulePowerAllowsFastCharge = fastChargePower;
         return true;
+    }
+
+    static boolean allowsFastCharge(int source, int microamps, int microvolts) {
+        // Some Xiaomi wireless receivers report zero limits even after SystemUI confirms fast charging.
+        if (microamps <= 0 || microvolts <= 0) return source == BatteryManager.BATTERY_PLUGGED_WIRELESS;
+        return (long) microamps * microvolts > FAST_CHARGE_FLOOR_PICOWATTS;
     }
 
     private View batteryMeter(View iconGroup) {
@@ -855,7 +862,7 @@ final class SignalAppearance {
             int color = sample(first).color;
             if (color == 0 || target == battery) color = batteryColor(battery);
             boolean capsuleFlight = style.capsule() && airplaneMode;
-            boolean fast = (!style.capsule() || capsuleFastChargePower) && quickCharging(battery);
+            boolean fast = (!style.capsule() || capsulePowerAllowsFastCharge) && quickCharging(battery);
             if (!showGlyph(target, style, firstLevel, secondLevel, wifiLevel,
                     batteryLevel, batteryStatus, color, label, fast,
                     secondaryLabel, capsuleFlight)) return null;

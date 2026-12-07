@@ -1,3 +1,7 @@
+# 0.4.9-r4 / versionCode 150 · 正式版
+
+- 修复 Duo 胶囊在小米 15 EU 无线 50 W 快充下仍显示蓝色的问题。当无线供电缺少电压或电流上限时，电量弧跟随系统快充标记切换为橙色。[实测范围](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r4)
+
 # 0.4.9-r3 / versionCode 148 · 正式版
 
 - 修复从右上角收起控制中心后，Duo 胶囊停住又向右移动的问题。小米 15 EU 连续记录的 11 次收起均回到下拉前的位置。[实测范围](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r3)

@@ -1,6 +1,8 @@
 # HyperPriv
 
-当前正式版为 **0.4.9-r3 / versionCode 148**。修复了小米 15 EU 收起控制中心后 Duo 胶囊再次向右移动的问题。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r3) · [实测范围](RELEASE-NOTES.md)
+当前正式版为 **0.4.9-r4 / versionCode 150**。修复小米 15 EU 无线快充时 Duo 胶囊电量弧持续显示蓝色的问题。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r4) · [实测范围](RELEASE-NOTES.md)
+
+小更新保留基础版本号，递增修订号（如 `0.4.9-r3 → 0.4.9-r4`）。大更新提升基础版本号（如 `0.4.9 → 0.4.10`）。
 
 0.4.7 / versionCode 90。状态栏、控制中心和充电标记的更新与实测范围见 [v0.4.7 发布说明](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.7)。
 
