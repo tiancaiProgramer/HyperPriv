@@ -163,7 +163,8 @@ final class SystemBarAppearance {
     private void battery() throws Exception {
         int mode = hooks.value(Appearance.Value.BATTERY);
         Executable update = hooks.method(AppearanceSupport.BATTERY, "updateChargeAndText", "V");
-        Executable visibility = hooks.method(AppearanceSupport.BATTERY, "updateVisibility$1$1", "V");
+        Executable visibility = hooks.renamed(AppearanceSupport.BATTERY, "updateVisibility$1$1",
+                AppearanceSupport.BATTERY_VISIBILITY_OS4);
         Executable attach = hooks.method(AppearanceSupport.BATTERY, "onAttachedToWindow", "V");
         Executable measure = hooks.method(AppearanceSupport.BATTERY, "onMeasure", "V", "I", "I");
         Field style = hooks.field(AppearanceSupport.BATTERY, "mBatteryStyle", int.class);

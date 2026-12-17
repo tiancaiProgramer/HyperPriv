@@ -20,13 +20,16 @@ final class CameraCompatibility {
 
     static final class Profile {
         final long version;
-        final String apkHash, dexHash;
+        final String apkHash, dexHash, item;
+        final boolean directDate;
         final String dateFilter, catalogFilter, metadataMethod, metadataClass, limitsClass;
         final String metadataWrapper, catalogVariant, catalogIds;
 
         Profile(long version, String apkHash, String dexHash, String dateFilter, String catalogFilter,
                 String metadataMethod, String metadataClass, String limitsClass, String metadataWrapper,
-                String catalogVariant, String catalogIds) {
+                String catalogVariant, String catalogIds, String item, boolean directDate) {
+            this.item = item;
+            this.directDate = directDate;
             this.version = version;
             this.apkHash = apkHash;
             this.dexHash = dexHash;
@@ -46,11 +49,16 @@ final class CameraCompatibility {
     static final Profile MIX_FOLD_3 = new Profile(640003101L,
             "832a4b7d86b8ad269c09cf3d831c15ea0b10148bad41025339311dc5393c8d2c",
             "e16c6afc1f45096dc451b6fbd887bc218d643e11631be38a2eb536acdd768dbb",
-            "Nf.e", "l9.u", "o", "Cc.a", "Cc.d", "zc.a", "a", "b");
+            "Nf.e", "l9.u", "o", "Cc.a", "Cc.d", "zc.a", "a", "b", ITEM, false);
     static final Profile XIAOMI_15_EU = new Profile(640005300L,
             "f0f74b5188ab9df41eea991f203f8c8cb81270ae5253cac2563ee5846e52aa2f",
             "32f099b809ac5e1c59c47f64e61d262fc6cd7bd32102c81203e0ac01cc9f0716",
-            "cg.i", "o9.r", "C", "Gc.a", "Gc.d", null, null, "a");
+            "cg.i", "o9.r", "C", "Gc.a", "Gc.d", null, null, "a", ITEM, false);
+    static final Profile FOLD_OS4 = new Profile(670007101L,
+            "c60ee3d015752b4e7564bdd6c58068e2f37d1379e8bd4838f99879a626bace07",
+            "443157b7dc9591f60bf13bdd04c12251acd5cd9ab26dad4e4d3988947fe1a8b3",
+            "Jg.C", "Jg.v", "G", "us.a", "us.c", null, "a", "b",
+            "com.xiaomi.cam.watermark.a", true);
 
     static final class Selection {
         final Profile profile;
@@ -62,14 +70,15 @@ final class CameraCompatibility {
     }
 
     static Selection match(long version, String hash, String path, String[] splits, boolean compatibility) {
-        if (version == MIX_FOLD_3.version && MIX_FOLD_3.apkHash.equals(hash)
-                && (splits == null || splits.length == 0)) {
-            return new Selection(MIX_FOLD_3, AppearanceSupport.Match.EXACT);
+        if (splits == null || splits.length == 0) {
+            for (Profile profile : new Profile[]{MIX_FOLD_3, FOLD_OS4})
+                if (version == profile.version && profile.apkHash.equals(hash))
+                    return new Selection(profile, AppearanceSupport.Match.EXACT);
         }
         if (!compatibility) return new Selection(null, AppearanceSupport.Match.NONE);
         // Resource/signature repacks can reuse an audited profile when all executable DEX files are identical.
         String identity = dexIdentity(path, splits);
-        for (Profile profile : new Profile[]{MIX_FOLD_3, XIAOMI_15_EU})
+        for (Profile profile : new Profile[]{MIX_FOLD_3, XIAOMI_15_EU, FOLD_OS4})
             if (profile.dexHash.equals(identity)) return new Selection(profile, AppearanceSupport.Match.COMPATIBLE);
         return new Selection(null, AppearanceSupport.Match.NONE);
     }

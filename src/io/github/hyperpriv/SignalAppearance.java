@@ -103,7 +103,32 @@ final class SignalAppearance {
     private boolean duoSelected() { return Appearance.combinedSignal(hooks.value(SIGNAL)); }
 
     private void installOrder() throws Exception {
-        Executable constructor = hooks.method(SLOTS, "<init>", "V", "[Ljava/lang/String;");
+        Executable constructor;
+        try { constructor = hooks.method(SLOTS, "<init>", "V", "[Ljava/lang/String;"); }
+        catch (NoSuchMethodException missing) {
+            // OS4 inlines the constructor. Only change the freshly created slots, before binding icons.
+            Executable factory = hooks.method(AppearanceSupport.SLOT_FACTORY, "provideStatusBarIconList",
+                    AppearanceSupport.SLOT_RESULT, "Landroid/content/Context;");
+            Field entries = hooks.field(SLOTS, "mSlots", java.util.ArrayList.class);
+            Field name = hooks.field(SLOTS + "$Slot", "mName", String.class);
+            hooks.hook(factory, chain -> {
+                Object result = chain.proceed();
+                if (!hooks.active() || result == null) return result;
+                java.util.List<?> slots = (java.util.List<?>) entries.get(result);
+                int wifi = -1, mobile = -1;
+                for (int i = 0; i < slots.size(); i++) {
+                    Object key = name.get(slots.get(i));
+                    if ("wifi".equals(key)) wifi = i;
+                    if ("mobile".equals(key)) mobile = i;
+                }
+                if (wifi >= 0 && mobile >= 0 && (wifi < mobile) != (hooks.value(NETWORK_ORDER) == 1)) {
+                    java.util.Collections.swap(slots, wifi, mobile);
+                    orderHit.run();
+                }
+                return result;
+            });
+            return;
+        }
         hooks.hook(constructor, chain -> {
             if (!hooks.active()) return chain.proceed();
             String[] slots = (String[]) chain.getArg(0);
@@ -248,6 +273,16 @@ final class SignalAppearance {
         return Math.min(currentWidth, "babylon".equals(Build.DEVICE) ? 1080 : Math.round(dp(view, 393)));
     }
 
+    private Field phoneIconField(String owner) throws ReflectiveOperationException {
+        try { return hooks.field(owner, "realStatusIcons", View.class); }
+        catch (NoSuchFieldException missing) { return hooks.field(owner, "realSystemIcons", View.class); }
+    }
+
+    private View phoneAnchor(View row) {
+        View anchor = duoAnchor(row);
+        return anchor != null || row == null ? anchor : duoAnchor(bar.child(row, "statusIcons"));
+    }
+
     private void installDuoTransition() throws Exception {
         String owner = "com.android.systemui.controlcenter.shade.ControlCenterHeaderExpandController";
         String callback = owner + "$controlCenterCallback$1";
@@ -256,7 +291,7 @@ final class SignalAppearance {
         Class<?> header = Class.forName("com.android.systemui.controlcenter.shade.CombinedHeaderController",
                 false, controller.getClassLoader());
         Field outer = hooks.field(callback, "this$0", controller);
-        Field phoneIcons = hooks.field(owner, "realStatusIcons", View.class);
+        Field phoneIcons = phoneIconField(owner);
         Field state = hooks.field(owner, "oldState", int.class);
         Field travel = hooks.field(owner, "normalControlStatusIconsTranslationX", int.class);
         Field extra = hooks.field(owner, "batteryWidthDiff", int.class);
@@ -291,7 +326,7 @@ final class SignalAppearance {
             if (moving != null && !onDisplay(moving, displayId)) moving = null;
             if (expanded == null && moving == null) return chain.proceed();
             View closed = status == 1 ? keyguardDuoAnchor(displayId)
-                    : duoAnchor((View) phoneIcons.get(receiver));
+                    : phoneAnchor((View) phoneIcons.get(receiver));
             if (closed == null || !onDisplay(closed, displayId))
                 return chain.proceed();
 

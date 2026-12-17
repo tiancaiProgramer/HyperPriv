@@ -22,6 +22,8 @@ public final class HookEntry extends XposedModule {
     private static final String TAG="HyperPriv";
     private final AtomicBoolean installed=new AtomicBoolean();
     private SharedPreferences prefs;
+    // Remote preferences keep listeners weakly. Retain this one for the SystemUI lifetime.
+    private Os4RecentsMemory nativeMemory;
     private ClassLoader loader;
     private boolean experimental;
     private final Set<String> hits=Collections.synchronizedSet(new HashSet<>());
@@ -79,6 +81,10 @@ public final class HookEntry extends XposedModule {
                 if(match!=AppearanceSupport.Match.NONE)
                     new AppearanceHooks(this,loader,prefs,context,key,match,status).install(camera==null?null:camera.profile);
                 else report("appearance entry not matched "+key+" version="+version);
+            }
+            if(pkg.equals(Appearance.SYSTEM_UI) && Os4Home.nativeLauncher(context)){
+                try{nativeMemory=new Os4RecentsMemory(context,prefs);}
+                catch(RuntimeException error){report("OS4 memory setup unavailable: "+error.getClass().getSimpleName());}
             }
             if(pkg.equals(Appearance.HOME)||pkg.equals(Appearance.CAMERA))return;
             if(pkg.equals(HdmiCompatibility.PACKAGE)){

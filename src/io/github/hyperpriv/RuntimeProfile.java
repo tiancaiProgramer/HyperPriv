@@ -20,6 +20,8 @@ final class RuntimeProfile {
     static boolean appearanceOptionAvailable(Appearance.Value value){
         return statusMatch.supports(value);
     }
+    private static boolean nativeHome;
+    static boolean usesNativeHome(){return nativeHome;}
     static boolean navigationRegionAvailable(){return navHeightAvailable;}
     static boolean batteryStyleAvailable(int mode){return statusMatch.supportsBatteryStyle(mode);}
     static void helper(HelperCompatibility.Match match){helper=match;}
@@ -41,6 +43,7 @@ final class RuntimeProfile {
         hdmiMatch=HdmiCompatibility.Match.NONE;
         statusMatch=AppearanceSupport.StatusMatch.NONE;
         navHeightAvailable=false;
+        nativeHome=Os4Home.nativeLauncher(context);
         Map<String,AppearanceSupport.Match> appearance=new HashMap<>();
         Map<String,List<Rule>> candidates=new HashMap<>();Map<String,DexEntrances.Result> scans=new HashMap<>();
         for(String pkg:Options.TARGETS)try{

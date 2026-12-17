@@ -42,7 +42,7 @@ final class NetworkSpeedAppearance {
 
     void install() throws Exception {
         String owner = AppearanceSupport.SPEED;
-        Executable update = hooks.method(owner, "updateNetworkSpeed", "V");
+        Executable update = hooks.renamed(owner, "updateNetworkSpeed", AppearanceSupport.SPEED_UPDATE_OS4);
         Executable set = hooks.method(owner, "setNetworkSpeed", "V", "Ljava/lang/String;", "Ljava/lang/String;");
         Executable visible = hooks.method(owner, "isIconVisible", "Z");
         Runnable hit = hooks.firstHit("status_speed");

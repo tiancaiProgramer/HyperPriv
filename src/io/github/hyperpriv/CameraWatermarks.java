@@ -34,7 +34,7 @@ final class CameraWatermarks {
 
     void install(CameraCompatibility.Profile profile) {
         hooks.register("camera_watermarks", () -> {
-            String item = CameraCompatibility.ITEM;
+            String item = profile.item;
             String dates = profile.dateFilter;
             String catalog = profile.catalogFilter;
             Executable dateFilter = hooks.method(dates, "invoke", "Ljava/lang/Object;", "Ljava/lang/Object;");
@@ -48,17 +48,19 @@ final class CameraWatermarks {
             Field limits = hooks.field(profile.metadataClass, "i", Class.forName(profile.limitsClass, false, loader));
             Field validity = hooks.field(profile.limitsClass, "a", String.class);
             Field folder = hooks.field(item, "a", Path.class);
-            Field dateVariant = hooks.field(dates, "a", int.class);
-            Field now = hooks.field(dates, "b", Object.class);
+            Field dateVariant = profile.directDate ? null : hooks.field(dates, "a", int.class);
+            Field now = profile.directDate ? hooks.field(dates, "a", LocalDateTime.class)
+                    : hooks.field(dates, "b", Object.class);
             Field catalogVariant = profile.catalogVariant == null ? null : hooks.field(catalog, profile.catalogVariant, int.class);
             Field publishedIds = hooks.field(catalog, profile.catalogIds, catalogVariant == null ? List.class : Object.class);
             Runnable hit = hooks.firstHit("camera_watermarks");
             hookDate(dateFilter, config, metadata, limits, validity, folder, dateVariant, now, itemType, hit);
             hooks.hook(idFilter, chain -> {
-                Object result = chain.proceed();
+                // OS4 queues rejected entries for deletion inside the predicate itself.
+                // Check a complete, already expired local template before that side effect.
                 Object predicate = chain.getThisObject();
                 Object candidate = chain.getArg(0);
-                if (Boolean.TRUE.equals(result) && hooks.active() && itemType.isInstance(candidate)
+                if (hooks.active() && itemType.isInstance(candidate)
                         && (catalogVariant == null || catalogVariant.getInt(predicate) == 0)
                         && publishedIds.get(predicate) instanceof List<?>) {
                     String window = readWindow(candidate, config, metadata, limits, validity);
@@ -69,7 +71,7 @@ final class CameraWatermarks {
                         return Boolean.FALSE;
                     }
                 }
-                return result;
+                return chain.proceed();
             });
         });
     }
@@ -81,7 +83,8 @@ final class CameraWatermarks {
             Object predicate = chain.getThisObject();
             Object candidate = chain.getArg(0);
             if (!Boolean.TRUE.equals(result) || !hooks.active() || !itemType.isInstance(candidate)
-                    || variant.getInt(predicate) != 1 || !(now.get(predicate) instanceof LocalDateTime)) return result;
+                    || (variant != null && variant.getInt(predicate) != 1)
+                    || !(now.get(predicate) instanceof LocalDateTime)) return result;
             String window = readWindow(candidate, config, metadata, limits, validity);
             LocalDateTime until = endOfWindow(window);
             if (until != null && ((LocalDateTime) now.get(predicate)).isAfter(until)

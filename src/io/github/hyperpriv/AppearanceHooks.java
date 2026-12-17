@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Handler;
 import android.view.SurfaceControl;
 import android.view.Gravity;
@@ -170,6 +171,18 @@ final class AppearanceHooks {
     Executable method(String name, String method, String result, String... args) throws Exception {
         return Reflect.executable(AppearanceSupport.method(key, name, method, result, args), loader);
     }
+    Executable renamed(String owner, String original, String alternate, String... args) throws Exception {
+        try { return method(owner, original, "V", args); }
+        catch (NoSuchMethodException missing) { return method(owner, alternate, "V", args); }
+    }
+    private Method pillGeometry(String owner) throws Exception {
+        try { return (Method) method(owner, "getPillRect", "Landroid/graphics/RectF;"); }
+        catch (NoSuchMethodException missing) { return null; }
+    }
+    private Field optionalField(String owner, String name, Class<?> type) throws ReflectiveOperationException {
+        try { return field(owner, name, type); }
+        catch (NoSuchFieldException missing) { return null; }
+    }
     Field field(String owner, String name, Class<?> type) throws ReflectiveOperationException {
         Field field = Reflect.field(Class.forName(owner, false, loader), name);
         if (field.getType() != type) throw new NoSuchFieldException(name);
@@ -287,8 +300,9 @@ final class AppearanceHooks {
             Field pulse = field(owner, "mPulseAnimationProgress", float.class);
             Field extraHeight = field(owner, "mAdditionalHeightForAnimation", float.class);
             Field extraWidth = field(owner, "mAdditionalWidthForAnimation", float.class);
-            Field shrink = field(owner, "mShrink", boolean.class);
-            Field shrinkWidth = field(owner, "mShrinkWidthForAnimation", float.class);
+            Method geometry = pillGeometry(owner);
+            Field shrink = optionalField(owner, "mShrink", boolean.class);
+            Field shrinkWidth = optionalField(owner, "mShrinkWidthForAnimation", float.class);
             int handleId = context.getResources().getIdentifier("home_handle", "id", Appearance.SYSTEM_UI);
             Map<View, NavigationEdgePill> edgePills = new java.util.IdentityHashMap<>();
             onRefresh(() -> {
@@ -318,15 +332,26 @@ final class AppearanceHooks {
                     try { return chain.proceed(); }
                     finally { paint.setColor(color); }
                 }
-                float progress = pulse.getFloat(handle);
-                boolean contracting = shrink.getBoolean(handle);
-                float h = contracting ? 0 : extraHeight.getFloat(handle) * progress;
-                float w = (contracting ? -shrinkWidth.getFloat(handle) : extraWidth.getFloat(handle)) * progress;
-                float thickness = Math.min(handle.getHeight(), Math.max(1,
-                        (custom(PILL_HEIGHT) ? dp(handle, value(PILL_HEIGHT)) : radius.getFloat(handle) * 2) + h));
                 float x = handle.getWidth() / 2f;
-                float halfWidth = Math.max(1, x * value(PILL_WIDTH) / 100f + w);
-                float baseline = handle.getHeight() - bottom.getFloat(handle) - thickness + h / 2;
+                float thickness, halfWidth, baseline;
+                if (geometry != null) {
+                    // OS4 expands the touch target. Scale the animated pill, not the containing view.
+                    RectF pill = (RectF) geometry.invoke(handle);
+                    if (pill == null || pill.isEmpty()) return chain.proceed();
+                    thickness = custom(PILL_HEIGHT)
+                            ? Math.min(handle.getHeight(), dp(handle, value(PILL_HEIGHT))) : pill.height();
+                    halfWidth = Math.max(1, pill.width() * value(PILL_WIDTH) / 200f);
+                    baseline = Math.max(0, pill.bottom - thickness);
+                } else {
+                    float progress = pulse.getFloat(handle);
+                    boolean contracting = shrink != null && shrinkWidth != null && shrink.getBoolean(handle);
+                    float h = contracting ? 0 : extraHeight.getFloat(handle) * progress;
+                    float w = (contracting ? -shrinkWidth.getFloat(handle) : extraWidth.getFloat(handle)) * progress;
+                    thickness = Math.min(handle.getHeight(), Math.max(1,
+                            (custom(PILL_HEIGHT) ? dp(handle, value(PILL_HEIGHT)) : radius.getFloat(handle) * 2) + h));
+                    halfWidth = Math.max(1, x * value(PILL_WIDTH) / 100f + w);
+                    baseline = handle.getHeight() - bottom.getFloat(handle) - thickness + h / 2;
+                }
                 float y = custom(PILL_Y)
                         ? Appearance.pillTop(baseline, thickness, handle.getHeight(), value(PILL_Y), dp(handle, 1))
                         : baseline;
@@ -482,7 +507,7 @@ final class AppearanceHooks {
     private void installTaskPillOffset(String prefix) throws Exception {
         String decor = prefix + "MiuiDecorationBottom";
         String resultClass = prefix + "MiuiDecorationBase$RelayoutResult";
-        Executable layout = method(decor, "updateViews", "V",
+        Executable layout = renamed(decor, "updateViews", "updateCaptionContainerSurface",
                 "L" + resultClass.replace('.', '/') + ";", "Landroid/view/SurfaceControl$Transaction;");
         Field surface = field(decor, "mCaptionContainerSurface", SurfaceControl.class);
         Field mode = field(decor, "mWindowingMode", int.class);
@@ -575,8 +600,12 @@ final class AppearanceHooks {
             return result;
         });
         register("gesture_task_resize_offset", () -> {
-            Executable resize = method(decor, "updateBottomCaptionSurface", "V",
-                    "Landroid/view/SurfaceControl$Transaction;", "Landroid/graphics/Rect;", "F", "F");
+            String transaction = "Landroid/view/SurfaceControl$Transaction;", rect = "Landroid/graphics/Rect;";
+            Executable resize;
+            try { resize = method(decor, "updateBottomCaptionSurface", "V", transaction, rect, "F", "F"); }
+            catch (NoSuchMethodException missing) {
+                resize = method(decor, "updateBottomCaptionSurface", "V", transaction, rect, "F", "F", "Z");
+            }
             Method captionHeight = (Method) method(decor, "getBottomCaptionHeight", "I");
             Method surfaceWidth = (Method) method(hostClass, "getSurfaceWidth", "F");
             Field currentLayout = field(decor, "mResult", Class.forName(resultClass, false, loader));
@@ -607,7 +636,7 @@ final class AppearanceHooks {
         });
         register("gesture_home_offset", () -> {
             String home = prefix + "MiuiDecorationHomeBottom";
-            Executable homeLayout = method(home, "updateViews", "V",
+            Executable homeLayout = renamed(home, "updateViews", "updateCaptionContainerSurface",
                     "L" + resultClass.replace('.', '/') + ";", "Landroid/view/SurfaceControl$Transaction;");
             Executable homeAnimation = method(prefix + "MiuiDecorationHomeBottomAnim", "startHomeBottomBarAnim",
                     "V", "Landroid/view/SurfaceControl;", "F", "F", "F", "F", "Z");

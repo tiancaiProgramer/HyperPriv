@@ -30,6 +30,12 @@ final class AppearanceSupport {
     static final String HOME_CONFIG = "com.miui.home.common.gridconfig.GridConfig$IconConfig";
     static final String LEGACY_HOME_CONFIG = "com.miui.home.launcher.GridConfig$IconConfig";
 
+    static final String SLOT_FACTORY = "com.android.systemui.statusbar.dagger."
+            + "CentralSurfacesDependenciesModule_ProvideStatusBarIconListFactory";
+    static final String SLOT_RESULT = "L" + SLOTS.replace('.', '/') + ";";
+    static final String SPEED_UPDATE_OS4 = "updateNetworkSpeed$1";
+    static final String BATTERY_VISIBILITY_OS4 = "updateVisibility$6";
+
     enum Match { NONE, EXACT, COMPATIBLE }
 
     enum StatusPart {
@@ -91,6 +97,26 @@ final class AppearanceSupport {
         }
     }
 
+    // Keep the other requirements of each group, even when R8 renamed one method.
+    private static List<Rule> alternatives(StatusPart part) {
+        switch (part) {
+            case NETWORK_SPEED:
+                return Arrays.asList(statusMethod(SPEED, SPEED_UPDATE_OS4, "V"),
+                        part.methods.get(1), part.methods.get(2));
+            case BATTERY_STYLE:
+                return Arrays.asList(part.methods.get(0), statusMethod(BATTERY, BATTERY_VISIBILITY_OS4, "V"),
+                        part.methods.get(2), part.methods.get(3));
+            case NETWORK_ORDER:
+                return Collections.singletonList(statusMethod(SLOT_FACTORY, "provideStatusBarIconList",
+                        SLOT_RESULT, "Landroid/content/Context;"));
+            default: return Collections.emptyList();
+        }
+    }
+
+    private static final List<String> SLOT_FIELDS = Arrays.asList(
+            field(SLOTS, "mSlots", "Ljava/util/ArrayList;"),
+            field(SLOTS + "$Slot", "mName", "Ljava/lang/String;"));
+
     static final class StatusMatch {
         static final StatusMatch NONE = new StatusMatch(Match.NONE, EnumSet.noneOf(StatusPart.class));
         final Match match;
@@ -130,12 +156,19 @@ final class AppearanceSupport {
         List<String> declarations = new ArrayList<>();
         for (StatusPart part : StatusPart.values()) {
             methods.addAll(part.methods);
+            methods.addAll(alternatives(part));
             declarations.addAll(part.declarations);
         }
+        declarations.addAll(SLOT_FIELDS);
         Set<String> found = DexEntrances.inspect(apkPaths(path, splits), methods, declarations).found;
         EnumSet<StatusPart> matched = EnumSet.noneOf(StatusPart.class);
-        for (StatusPart part : StatusPart.values())
-            if (has(found, part.methods, part.declarations)) matched.add(part);
+        for (StatusPart part : StatusPart.values()) {
+            List<Rule> alternate = alternatives(part);
+            if (has(found, part.methods, part.declarations)
+                    || (!alternate.isEmpty() && has(found, alternate, part.declarations)
+                        && (part != StatusPart.NETWORK_ORDER || found.containsAll(SLOT_FIELDS))))
+                matched.add(part);
+        }
         return matched.isEmpty() ? StatusMatch.NONE : new StatusMatch(Match.COMPATIBLE, matched);
     }
 

@@ -34,6 +34,20 @@ public final class DexEntrancesCheck {
       "structural match requires experimental compatibility");
   require(AppearanceSupport.matchStatus(37,1,"",corrupt.toString(),null,true).match==AppearanceSupport.Match.NONE,
       "unreadable APK must not enable experimental status hooks");
+  status=AppearanceSupport.matchStatus(37,1,"",args[2],null,true);
+  require(status.parts.equals(EnumSet.of(AppearanceSupport.StatusPart.NETWORK_ORDER)),
+      "renamed methods alone must not match without the phone bar");
+  status=AppearanceSupport.matchStatus(37,1,"",args[0],new String[]{args[2]},true);
+  require(status.parts.equals(EnumSet.of(AppearanceSupport.StatusPart.NOTIFICATION_LIMIT,
+      AppearanceSupport.StatusPart.NETWORK_SPEED,AppearanceSupport.StatusPart.BATTERY_STYLE,
+      AppearanceSupport.StatusPart.NETWORK_ORDER)), "OS4 split declarations must match independently");
+  require(AppearanceSupport.matchStatus(37,1,"",args[0],new String[]{args[2]},false).parts.isEmpty(),
+      "OS4 aliases must respect the compatibility switch");
+  CameraCompatibility.Profile camera=CameraCompatibility.FOLD_OS4;
+  require(CameraCompatibility.match(camera.version,camera.apkHash,args[0],null,false).profile==camera
+      &&CameraCompatibility.match(camera.version,camera.apkHash,args[0],new String[]{args[2]},true).profile==null
+      &&CameraCompatibility.match(camera.version,"",args[0],null,true).profile==null,
+      "camera profile requires matching APK or complete DEX identity");
   status=AppearanceSupport.matchStatus(36,202501210L,
       "0ac0c967145dd5cda61b682525ed78d6d25c8abc31e8e32789138bfb2813ebac",args[0],null,false);
   require(status.match==AppearanceSupport.Match.EXACT

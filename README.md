@@ -1,6 +1,6 @@
 # HyperPriv
 
-当前正式版为 **0.4.9-r4 / versionCode 150**。修复小米 15 EU 无线快充时 Duo 胶囊电量弧持续显示蓝色的问题。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r4) · [实测范围](RELEASE-NOTES.md)
+当前正式版为 **0.4.9-r5 / versionCode 154**。适配 MIX Fold 3 的 HyperOS 4 原生桌面、最近任务内存提示、状态栏和相机。沿用同一 APK。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r5) · [实测范围与升级说明](RELEASE-NOTES.md)
 
 小更新保留基础版本号，递增修订号（如 `0.4.9-r3 → 0.4.9-r4`）。大更新提升基础版本号（如 `0.4.9 → 0.4.10`）。
 

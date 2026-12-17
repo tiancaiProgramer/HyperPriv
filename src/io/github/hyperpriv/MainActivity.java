@@ -147,6 +147,8 @@ public final class MainActivity extends Activity {
         }
         try{
             PackageInfo info=getPackageManager().getPackageInfo(pkg,TelemetryBackups.PACKAGE_FLAGS);long version=info.getLongVersionCode();boolean supported=false;
+            if(pkg.equals(Appearance.HOME)&&RuntimeProfile.usesNativeHome())
+                return new AppState(true,"原生桌面 · 图标使用系统接口，内存由系统界面显示",version);
             if(pkg.equals(Appearance.CAMERA)||pkg.equals(Appearance.HOME)){
                 String key=pkg.equals(Appearance.CAMERA)?Appearance.WATERMARK:Appearance.ICONS;
                 AppearanceSupport.Match match=RuntimeProfile.appearanceMatch(key);
@@ -225,6 +227,7 @@ public final class MainActivity extends Activity {
         for(UiCatalog.Section section:spec.sections){
             LinearLayout options=information(box,"section_"+spec.id+"_"+section.id,section.title);
             if(spec.id.equals("appearance")){
+                if(section.id.equals("home") && nativeHomeSettings(options))continue;
                 for(String key:section.keys)appearanceSettings(options,key);
                 if(section.id.equals("home"))appearanceReloadButton(options,AppearanceReload.Target.HOME);
                 continue;
@@ -249,6 +252,84 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean nativeHomeSettings(LinearLayout box){
+        if(!RuntimeProfile.usesNativeHome())return false;
+        boolean experimental=selected(Compatibility.KEY);
+        if(experimental){
+            TextView load=label(box,"调整桌面图标大小  ›",15,ACCENT,true);
+            load.setMinHeight(dp(44));
+            load.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout panel=vertical();
+            box.addView(panel);
+            label(panel,"点按后通过 Root 读取当前网格，拖动后直接保存到系统桌面。",12,MUTED,false);
+            load.setOnClickListener(v->loadNativeScale(panel,load,null,0));
+        }
+        Intent icons=new Intent("com.miui.home.action.ICON_CUSTOMIZE").setPackage(Appearance.HOME);
+        if(icons.resolveActivity(getPackageManager())!=null){
+            TextView action=label(box,"打开系统图标设置  ›",14,ACCENT,false);
+            action.setPadding(0,gap(12),0,gap(12));
+            action.setOnClickListener(v->{
+                try{startActivity(icons);}
+                catch(ActivityNotFoundException|SecurityException e){
+                    Toast.makeText(this,"无法打开桌面图标设置",Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+        toggle(box,"最近任务显示真实内存",Appearance.RECENTS_MEMORY,
+                experimental?"通过系统界面在进入最近任务时短暂显示可用内存和总量。可关闭桌面自带的内存信息，避免重复。"
+                        :"开启实验兼容模式后可用。需勾选系统界面作用域。",experimental);
+        return true;
+    }
+
+    private void loadNativeScale(LinearLayout panel,TextView load,HomeIconScale previous,int percent){
+        if(!load.isEnabled())return;
+        panel.removeAllViews();
+        load.setEnabled(false);
+        load.setText(previous==null?"正在读取桌面网格…":"正在应用图标大小…");
+        new Thread(()->{
+            HomeIconScale value=null;
+            try{value=previous==null?Os4Home.read():Os4Home.apply(previous,percent);}
+            catch(InterruptedException e){Thread.currentThread().interrupt();}
+            catch(java.io.IOException|RuntimeException ignored){}
+            HomeIconScale state=value;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()||!load.isAttachedToWindow())return;
+                load.setEnabled(true);
+                load.setText(state==null?"重新读取桌面图标大小  ›":"桌面图标大小");
+                if(state==null){
+                    label(panel,"无法读取桌面参数，请检查 Root 授权，或打开系统图标设置。",12,MUTED,false);
+                    return;
+                }
+                if(previous!=null){
+                    boolean ok=previous.sameGrid(state)&&Math.abs(state.current-previous.value(percent))<0.0001f;
+                    Toast.makeText(this,ok?"已应用到系统桌面":"桌面未采用目标大小，已按当前网格刷新",Toast.LENGTH_SHORT).show();
+                }
+                int min=state.percent(state.min),max=state.percent(state.max);
+                TextView hint=label(panel,"",12,MUTED,false);
+                SeekBar slider=new SeekBar(this);
+                slider.setMax(max-min);
+                slider.setContentDescription("OS4 桌面图标大小");
+                slider.setProgressTintList(ColorStateList.valueOf(ACCENT));
+                slider.setThumbTintList(ColorStateList.valueOf(ACCENT));
+                panel.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));
+                slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+                    public void onProgressChanged(SeekBar bar,int index,boolean fromUser){
+                        hint.setText((min+index)+"%  ·  系统默认 100%  ·  当前范围 "+min+"%–"+max+"%");
+                    }
+                    public void onStartTrackingTouch(SeekBar bar){}
+                    public void onStopTrackingTouch(SeekBar bar){
+                        int target=min+bar.getProgress();
+                        if(target!=state.percent(state.current))loadNativeScale(panel,load,state,target);
+                    }
+                });
+                slider.setProgress(state.percent(state.current)-min);
+                if(slider.getProgress()==0)hint.setText(min+"%  ·  系统默认 100%  ·  当前范围 "+min+"%–"+max+"%");
+                TextView reset=label(panel,"恢复系统默认",12,ACCENT,false);
+                reset.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);reset.setMinHeight(dp(36));
+                reset.setOnClickListener(v->loadNativeScale(panel,load,state,100));
+            });
+        },"HyperPriv-HomeScale").start();
+    }
     private void appearanceSettings(LinearLayout box,String key){
         if(RuntimeProfile.state().hidden(key)){
             label(box,"本机未安装对应应用。",12,MUTED,false);
@@ -1059,7 +1140,8 @@ public final class MainActivity extends Activity {
                 lastSaveNotice=now;
                 ExtraFeatures.Feature feature=ExtraFeatures.get(key);
                 boolean systemOption=key.equals("master")||key.startsWith("core_")||(feature!=null&&feature.pkg.equals("android"));
-                Toast.makeText(this,Settings.remote==null?"已保存到本机，连接框架后同步":key.equals(Compatibility.KEY)?"已保存，请重启目标应用；系统层兼容模式变化需重启手机":systemOption?"已保存；请重启手机使系统框架设置生效":"已保存，请重新启动对应应用进程",Toast.LENGTH_SHORT).show();
+                Toast.makeText(this,Settings.remote==null?"已保存到本机，连接框架后同步":
+                        key.equals(Appearance.RECENTS_MEMORY)&&RuntimeProfile.usesNativeHome()?"已保存，下一次进入最近任务时生效":key.equals(Compatibility.KEY)?"已保存，请重启目标应用；系统层兼容模式变化需重启手机":systemOption?"已保存；请重启手机使系统框架设置生效":"已保存，请重新启动对应应用进程",Toast.LENGTH_SHORT).show();
             }
         });
         refreshers.add(()->{control.setChecked(selected(key));control.setEnabled(available);name.setTextColor(available?INK:MUTED);});

@@ -1,3 +1,8 @@
+# 0.4.9-r5 / versionCode 154 · 正式版
+
+- 适配 MIX Fold 3 的 HyperOS 4 原生桌面，按当前网格调整图标大小，在最近任务中短暂显示可用内存与总内存。
+- 适配 OS4 状态栏网速、电池样式、信号排序、控制中心 Duo 胶囊定位，以及相机 6.7.000710.1 的限定水印识别。真实水印到期保留仍待验证。[实测范围与升级说明](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r5)
+
 # 0.4.9-r4 / versionCode 150 · 正式版
 
 - 修复 Duo 胶囊在小米 15 EU 无线 50 W 快充下仍显示蓝色的问题。当无线供电缺少电压或电流上限时，电量弧跟随系统快充标记切换为橙色。[实测范围](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r4)
