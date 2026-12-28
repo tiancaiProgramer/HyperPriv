@@ -24,6 +24,7 @@ public final class HookEntry extends XposedModule {
     private SharedPreferences prefs;
     // Remote preferences keep listeners weakly. Retain this one for the SystemUI lifetime.
     private Os4RecentsMemory nativeMemory;
+    private FoldScaleObserver scaleObserver;
     private ClassLoader loader;
     private boolean experimental;
     private final Set<String> hits=Collections.synchronizedSet(new HashSet<>());
@@ -83,6 +84,10 @@ public final class HookEntry extends XposedModule {
                 else report("appearance entry not matched "+key+" version="+version);
             }
             if(pkg.equals(Appearance.SYSTEM_UI) && Os4Home.nativeLauncher(context)){
+                if ("babylon".equals(android.os.Build.DEVICE)) {
+                    try { scaleObserver=new FoldScaleObserver(context,prefs); }
+                    catch (RuntimeException|LinkageError e) { report("Fold scale observer unavailable"); }
+                }
                 try{nativeMemory=new Os4RecentsMemory(context,prefs);}
                 catch(RuntimeException error){report("OS4 memory setup unavailable: "+error.getClass().getSimpleName());}
             }

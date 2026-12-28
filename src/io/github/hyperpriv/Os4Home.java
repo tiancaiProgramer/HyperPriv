@@ -21,7 +21,10 @@ final class Os4Home {
         }
     }
 
-    // Only run on explicit user action. The launcher validates and persists its own setting.
+    static boolean write(float target) throws IOException, InterruptedException {
+        String result=call(target);
+        return result!=null && result.contains("isIconNewScaleApplied=true");
+    }
     private static String call(Float size) throws IOException, InterruptedException {
         int user = android.os.Process.myUid() / 100000;
         String operation = size == null ? "getIconScaleInfo"

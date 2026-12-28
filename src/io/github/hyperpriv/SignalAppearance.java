@@ -80,6 +80,14 @@ final class SignalAppearance {
     private boolean capsulePowerAllowsFastCharge;
     private boolean airplaneMode;
     private String capsuleClock;
+    private long capsuleStamp = -1;
+    private final android.os.Handler capsuleHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean secondPending;
+    private final Runnable capsuleSecond = () -> {
+        secondPending = false;
+        for (ViewGroup group : groups.keySet())
+            if (group.isShown()) group.postInvalidateOnAnimation();
+    };
 
     SignalAppearance(AppearanceHooks hooks, SystemBarAppearance bar) {
         this.hooks = hooks;
@@ -438,6 +446,7 @@ final class SignalAppearance {
             filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
             filter.addAction(Intent.ACTION_LOCALE_CHANGED);
             filter.addAction(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
         }
         context.registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context receiverContext, Intent intent) {
@@ -447,16 +456,24 @@ final class SignalAppearance {
                     airplaneMode = enabled;
                 }
                 capsuleClock = null;
+                capsuleHandler.removeCallbacks(capsuleSecond);
+                secondPending = false;
+                if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
                 for (ViewGroup group : groups.keySet()) group.postInvalidateOnAnimation();
             }
         }, filter);
     }
 
     private String capsuleTime() {
-        if (capsuleClock == null) {
+        boolean seconds = hooks.custom(CLOCK_SECONDS);
+        long now = System.currentTimeMillis();
+        long stamp = seconds ? now / 1000 : -1;
+        if (seconds && !secondPending && hooks.context().getSystemService(android.os.PowerManager.class).isInteractive())
+            secondPending = capsuleHandler.postDelayed(capsuleSecond, 1000 - now % 1000);
+        if (capsuleClock == null || capsuleStamp != stamp) {
+            capsuleStamp = stamp;
             boolean fullDay = android.text.format.DateFormat.is24HourFormat(hooks.context());
-            capsuleClock = android.text.format.DateFormat.format(fullDay ? "HH:mm" : "h:mm",
-                    System.currentTimeMillis()).toString();
+            capsuleClock = android.text.format.DateFormat.format((fullDay ? "HH:mm" : "h:mm") + (seconds ? ":ss" : ""), now).toString();
         }
         return capsuleClock;
     }

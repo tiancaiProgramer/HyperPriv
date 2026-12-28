@@ -7,7 +7,7 @@ import static io.github.hyperpriv.AppearanceSupport.*;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.os.PowerManager;
-import android.os.SystemClock;
+import android.view.ViewTreeObserver;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -31,6 +31,7 @@ final class SystemBarAppearance {
     private static final String NOTIFICATION_HEADER = "com.android.systemui.qs.MiuiNotificationHeaderView";
     private final AppearanceHooks hooks;
     private final WeakHashMap<TextView, Runnable> clockTicks = new WeakHashMap<>();
+    private final WeakHashMap<TextView, ClockResume> clockResumes = new WeakHashMap<>();
     private final WeakHashMap<TextView, Float> originalClockSizes = new WeakHashMap<>();
     private final WeakHashMap<View, Integer> cameraRingEdges = new WeakHashMap<>();
     private NetworkSpeedAppearance networkSpeed;
@@ -235,6 +236,20 @@ final class SystemBarAppearance {
         Executable detach = hooks.method(CLOCK, "onDetachedFromWindow", "V");
         Executable inflate = hooks.method(PHONE_BAR, "onFinishInflate", "V");
         WeakHashMap<TextView, Boolean> clocks = new WeakHashMap<>();
+        android.content.IntentFilter powerEvents = new android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_ON);
+        powerEvents.addAction(android.content.Intent.ACTION_SCREEN_OFF);
+        hooks.context().registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context context, android.content.Intent event) {
+                boolean waking = android.content.Intent.ACTION_SCREEN_ON.equals(event.getAction());
+                for (TextView clock : new java.util.ArrayList<>(clockResumes.keySet())) {
+                    ClockResume resume = clockResumes.get(clock);
+                    if (resume == null) continue;
+                    stopTick(clock);
+                    resume.unwatch();
+                    if (waking && hooks.active() && hooks.custom(CLOCK_SECONDS)) resume.watch(clock);
+                }
+            }
+        }, powerEvents);
         hooks.onRefresh(() -> {
             clockFormat = null;
             for (TextView clock : new java.util.ArrayList<>(clocks.keySet())) {
@@ -255,8 +270,7 @@ final class SystemBarAppearance {
         });
         hooks.hook(detach, chain -> {
             TextView view = (TextView) chain.getThisObject();
-            Runnable tick = clockTicks.remove(view);
-            if (tick != null) view.removeCallbacks(tick);
+            stopTick(view);
             return chain.proceed();
         });
         hooks.hook(inflate, chain -> {
@@ -322,10 +336,20 @@ final class SystemBarAppearance {
             if (original != null) clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, original);
         }
         if (active && hooks.custom(CLOCK_SECONDS)) {
-            if (!clockTicks.containsKey(clock) && canTick(clock)) tick(clock);
+            ClockResume resume = clockResumes.get(clock);
+            if (resume == null) {
+                resume = new ClockResume(clock);
+                clockResumes.put(clock, resume);
+                clock.addOnAttachStateChangeListener(resume);
+            }
+            resume.watch(clock);
         } else {
-            Runnable tick = clockTicks.remove(clock);
-            if (tick != null) clock.removeCallbacks(tick);
+            ClockResume resume = clockResumes.remove(clock);
+            if (resume != null) {
+                clock.removeOnAttachStateChangeListener(resume);
+                resume.unwatch();
+            }
+            stopTick(clock);
         }
         if (active && (hooks.custom(CLOCK_SIZE) || hooks.custom(CLOCK_SECONDS) || hooks.custom(CLOCK_DATE)
                 || hooks.custom(CLOCK_POSITION))) clockHit.run();
@@ -353,15 +377,66 @@ final class SystemBarAppearance {
         PowerManager power = (PowerManager) clock.getContext().getSystemService(Context.POWER_SERVICE);
         return clock.isAttachedToWindow() && clock.isShown() && power != null && power.isInteractive();
     }
+    // SystemUI can reveal the same clock without calling updateTime again.
+    // Watch for a visible frame only while the second timer is stopped.
+    private final class ClockResume implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
+        private final WeakReference<TextView> target;
+        private WeakReference<ViewTreeObserver> observer = new WeakReference<>(null);
+
+        ClockResume(TextView clock) { target = new WeakReference<>(clock); }
+
+        void watch(TextView clock) {
+            if (!clock.isAttachedToWindow() || clockTicks.containsKey(clock)) return;
+            if (canTick(clock)) {
+                unwatch();
+                renderTime(clock);
+                tick(clock);
+                return;
+            }
+            ViewTreeObserver tree = clock.getViewTreeObserver();
+            if (tree.isAlive() && observer.get() != tree) {
+                unwatch();
+                tree.addOnPreDrawListener(this);
+                observer = new WeakReference<>(tree);
+            }
+        }
+
+        void unwatch() {
+            ViewTreeObserver tree = observer.get();
+            if (tree != null && tree.isAlive()) tree.removeOnPreDrawListener(this);
+            observer.clear();
+        }
+
+        @Override public boolean onPreDraw() {
+            TextView clock = target.get();
+            if (clock == null || !hooks.active() || !hooks.custom(CLOCK_SECONDS)) unwatch();
+            else if (clock.isShown()) watch(clock);
+            return true;
+        }
+
+        @Override public void onViewAttachedToWindow(View view) {
+            if (hooks.active() && hooks.custom(CLOCK_SECONDS)) watch((TextView) view);
+        }
+        @Override public void onViewDetachedFromWindow(View view) {
+            unwatch();
+            stopTick((TextView) view);
+        }
+    }
+
+    private void stopTick(TextView clock) {
+        Runnable pending = clockTicks.remove(clock);
+        if (pending != null) clock.removeCallbacks(pending);
+    }
+
     private void tick(TextView clock) {
         Runnable run = () -> {
             clockTicks.remove(clock);
-            if (!hooks.active() || !hooks.custom(CLOCK_SECONDS) || !canTick(clock)) return;
-            renderTime(clock);
-            tick(clock);
+            if (!hooks.active() || !hooks.custom(CLOCK_SECONDS)) return;
+            ClockResume resume = clockResumes.get(clock);
+            if (resume != null) resume.watch(clock);
         };
         clockTicks.put(clock, run);
-        clock.postDelayed(run, 1000 - SystemClock.uptimeMillis() % 1000);
+        if (!clock.postDelayed(run, 1000 - System.currentTimeMillis() % 1000)) clockTicks.remove(clock);
     }
 
     private void positionClock(View bar, TextView clock) {

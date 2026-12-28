@@ -148,7 +148,7 @@ public final class MainActivity extends Activity {
         try{
             PackageInfo info=getPackageManager().getPackageInfo(pkg,TelemetryBackups.PACKAGE_FLAGS);long version=info.getLongVersionCode();boolean supported=false;
             if(pkg.equals(Appearance.HOME)&&RuntimeProfile.usesNativeHome())
-                return new AppState(true,"原生桌面 · 图标使用系统接口，内存由系统界面显示",version);
+                return new AppState(true,"原生桌面 · 图标大小受当前网格限制",version);
             if(pkg.equals(Appearance.CAMERA)||pkg.equals(Appearance.HOME)){
                 String key=pkg.equals(Appearance.CAMERA)?Appearance.WATERMARK:Appearance.ICONS;
                 AppearanceSupport.Match match=RuntimeProfile.appearanceMatch(key);
@@ -255,13 +255,38 @@ public final class MainActivity extends Activity {
     private boolean nativeHomeSettings(LinearLayout box){
         if(!RuntimeProfile.usesNativeHome())return false;
         boolean experimental=selected(Compatibility.KEY);
-        if(experimental){
-            TextView load=label(box,"调整桌面图标大小  ›",15,ACCENT,true);
+        if(FoldScale.supported(this)) {
+            TextView action=label(box,"",15,ACCENT,true);
+            action.setMinHeight(dp(48));
+            action.setGravity(Gravity.CENTER_VERTICAL);
+            clickable(action);
+            Runnable title=()->action.setText(FoldScale.enabled(this)?"关闭 120% 并恢复默认  ›":"启用 120% 并自动恢复  ›");
+            title.run();
+            label(box,"MIX Fold 3 实验功能 · 通过 Root 调整内外屏图标上限。需勾选系统界面作用域，桌面重启后自动重新应用。",12,MUTED,false);
+            action.setOnClickListener(view->{
+                boolean enable=!FoldScale.enabled(this);
+                action.setEnabled(false);
+                action.setText("正在调整桌面图标…");
+                new Thread(()->{
+                    boolean ok=FoldScale.change(getApplicationContext(),enable,false);
+                    if(ok)Settings.setAppearance(getApplicationContext(),FoldScale.OPTION,enable?1:0);
+                    runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
+                        action.setEnabled(true);
+                        title.run();
+                        Toast.makeText(this,ok?(enable?"已启用 120%":"已恢复系统默认"):"应用失败，请检查 Root 授权、桌面版本和网格",Toast.LENGTH_LONG).show();
+                        if(ok){restoredScroll=scroll.getScrollY();render();}
+                    });
+                },"HyperPriv-FoldScale").start();
+            });
+        }
+        if(!FoldScale.enabled(this)||!FoldScale.supported(this)){
+            TextView load=label(box,"读取并调整桌面图标大小  ›",15,ACCENT,true);
             load.setMinHeight(dp(44));
             load.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout panel=vertical();
             box.addView(panel);
-            label(panel,"点按后通过 Root 读取当前网格，拖动后直接保存到系统桌面。",12,MUTED,false);
+            label(panel,"通过 Root 读取当前屏幕的图标范围，拖动后保存到桌面。最大值由桌面网格决定。",12,MUTED,false);
             load.setOnClickListener(v->loadNativeScale(panel,load,null,0));
         }
         Intent icons=new Intent("com.miui.home.action.ICON_CUSTOMIZE").setPackage(Appearance.HOME);
@@ -275,8 +300,11 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        toggle(box,"最近任务显示真实内存",Appearance.RECENTS_MEMORY,
-                experimental?"通过系统界面在进入最近任务时短暂显示可用内存和总量。可关闭桌面自带的内存信息，避免重复。"
+        Intent recents=new Intent("com.miui.home.recents.task_stack_view_layout_style").setPackage(Appearance.HOME);
+        if(recents.resolveActivity(getPackageManager())!=null)
+            systemSetting(box,"最近任务样式与内存信息",recents);
+        toggle(box,UiCatalog.label(Appearance.RECENTS_MEMORY),Appearance.RECENTS_MEMORY,
+                experimental?"在最近任务右上角显示可用内存和物理总量。请关闭桌面自带的「显示内存信息」，避免重复。"
                         :"开启实验兼容模式后可用。需勾选系统界面作用域。",experimental);
         return true;
     }

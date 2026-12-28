@@ -57,6 +57,13 @@ public final class HomeScaleProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
 
     @Override public Bundle call(String method, String profile, Bundle extras) {
+        if ("restoreFoldScale".equals(method)) {
+            if (android.os.Binder.getCallingUid()!=android.os.Process.SYSTEM_UID
+                    || !Appearance.SYSTEM_UI.equals(getCallingPackage())) throw new SecurityException("SystemUI required");
+            Bundle result=new Bundle();
+            result.putBoolean("ok",FoldScale.change(getContext(),true,true));
+            return result;
+        }
         if (!Appearance.HOME.equals(getCallingPackage())) throw new SecurityException("Launcher required");
         if (!REPORT.equals(method) || profile == null || !profile.matches("[0-9]{1,5}x[0-9]{1,5}@[0-9]{1,4}")
                 || extras == null) throw new IllegalArgumentException("Invalid grid profile");

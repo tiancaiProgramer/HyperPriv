@@ -7,6 +7,7 @@ from pathlib import Path
 p=argparse.ArgumentParser()
 for key in ('jdk','sdk','libxposed','keystore','out'):p.add_argument('--'+key,required=True,type=Path)
 p.add_argument('--password-env',default='HYPERPRIV_SIGN_PASSWORD')
+p.add_argument('--ndk',type=Path,help='Android NDK for the optional Fold 3 native launcher control')
 p.add_argument('--build-dir',type=Path)
 a=p.parse_args();root=Path(__file__).resolve().parent;build=a.build_dir or root/'build';tools=a.sdk/'build-tools/36.0.0';android=a.sdk/'platforms/android-35/android.jar'
 build=build.resolve()
@@ -23,7 +24,11 @@ with zipfile.ZipFile(build/'code.jar','w')as z:
 run(a.jdk/'bin/java','-cp',tools/'lib/d8.jar','com.android.tools.r8.D8','--lib',android,'--classpath',api,'--min-api','28','--output',build/'dex',build/'code.jar',*runtime)
 run(tools/'aapt2','compile','--dir',root/'res','-o',build/'resources.zip')
 run(tools/'aapt2','link','-I',android,'--manifest',root/'AndroidManifest.xml','-o',build/'base.apk',build/'resources.zip')
+if a.ndk:
+    compiler=next((a.ndk/'toolchains/llvm/prebuilt').glob('*/bin/aarch64-linux-android28-clang'))
+    run(compiler,'-O2','-Wall','-Werror','-Wl,-z,max-page-size=16384',root/'native/fold3_scale.c','-o',build/'libfoldscale.so')
 with zipfile.ZipFile(build/'base.apk','a',compression=zipfile.ZIP_DEFLATED)as z:
+    if a.ndk:z.write(build/'libfoldscale.so','lib/arm64-v8a/libfoldscale.so')
     for f in (build/'dex').glob('*.dex'):z.write(f,f.name)
     for f in sorted((root/'resources').rglob('*')):
         if f.is_file():z.write(f,f.relative_to(root/'resources'))

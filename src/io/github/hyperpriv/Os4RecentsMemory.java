@@ -9,7 +9,9 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
+import android.view.View;
+import android.view.inspector.WindowInspector;
+
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -81,7 +83,7 @@ final class Os4RecentsMemory extends BroadcastReceiver implements SharedPreferen
         try {
             if (enabled() == listening) return;
             if (!listening) {
-                context.registerReceiver(this, new IntentFilter(ACTION),
+                context.registerReceiver(this, events(),
                         "android.permission.MANAGE_ACTIVITY_TASKS", main, Context.RECEIVER_EXPORTED);
                 listening=true;
             } else {
@@ -95,9 +97,16 @@ final class Os4RecentsMemory extends BroadcastReceiver implements SharedPreferen
         }
     }
 
+    private static IntentFilter events() {
+        IntentFilter events = new IntentFilter(ACTION);
+        events.addAction(Intent.ACTION_SCREEN_OFF);
+        events.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
+        return events;
+    }
+
     @Override public void onReceive(Context c, Intent event) {
-        if (!ACTION.equals(event.getAction())) return;
         hide();
+        if (!ACTION.equals(event.getAction())) return;
         if (listening && enabled() && event.getBooleanExtra("isEnter", false)) main.postDelayed(display, 260);
     }
 
@@ -114,31 +123,38 @@ final class Os4RecentsMemory extends BroadcastReceiver implements SharedPreferen
         ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
         context.getSystemService(ActivityManager.class).getMemoryInfo(info);
         if (info.totalMem<=0 || info.availMem<0 || info.availMem>info.totalMem) return;
-        int type=WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
-        android.view.Display screen=context.getSystemService(android.hardware.display.DisplayManager.class)
-                .getDisplay(android.view.Display.DEFAULT_DISPLAY);
-        if (screen==null) return;
-        Context ui=context.createWindowContext(screen,type,null);
+        if (android.provider.Settings.System.getInt(context.getContentResolver(),
+                "miui_recents_show_mem_info",0) != 0) return;
+        View bar = null;
+        for (View root : WindowInspector.getGlobalWindowViews()) {
+            if (root.getLayoutParams() instanceof WindowManager.LayoutParams
+                    && ((WindowManager.LayoutParams) root.getLayoutParams()).type == WindowManager.LayoutParams.TYPE_STATUS_BAR
+                    && root.isAttachedToWindow() && root.getDisplay() != null
+                    && root.getDisplay().getDisplayId() == android.view.Display.DEFAULT_DISPLAY) {
+                bar = root;
+                break;
+            }
+        }
+        if (bar == null) return;
+        Context ui=bar.getContext();
         windows=ui.getSystemService(WindowManager.class);
         float density=ui.getResources().getDisplayMetrics().density;
         TextView text=new TextView(ui);
-        text.setText(String.format(Locale.getDefault(),"可用 %.2f GiB  /  共 %.2f GiB",
+        text.setText(String.format(Locale.getDefault(),"%.2f GiB 可用 | %.2f GiB",
                 info.availMem/1073741824.0,info.totalMem/1073741824.0));
-        text.setTextSize(14);
+        text.setTextSize(12);
         text.setTextColor(Color.WHITE);
-        text.setGravity(Gravity.CENTER);
-        int px=Math.round(6*density);
-        text.setPadding(px*2,px,px*2,px);
-        GradientDrawable background=new GradientDrawable();
-        background.setColor(0xb3212427);
-        background.setCornerRadius(24*density);
-        text.setBackground(background);
-        WindowManager.LayoutParams params=new WindowManager.LayoutParams(-2,-2,type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+        text.setShadowLayer(2*density,0,1,0x99000000);
+        WindowManager.LayoutParams params=new WindowManager.LayoutParams(-2,-2,
+                WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        params.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
-        params.y=px*2;
-        params.setTitle("HyperPrivRecentsMemory");
+        params.token=bar.getWindowToken();
+        params.gravity=Gravity.TOP|Gravity.RIGHT;
+        params.x=Math.round(18*density);
+        params.y=Math.round(57*density);
+        params.setTitle("HyperPrivRecentsReading");
         windows.addView(text,params);
         badge=text;
         // Some transitions straight to an app omit the exit broadcast. Keep timed fallbacks for
@@ -146,7 +162,7 @@ final class Os4RecentsMemory extends BroadcastReceiver implements SharedPreferen
         observeTasks(true);
         main.postDelayed(checkForeground, 750);
         main.postDelayed(checkForeground, 1600);
-        main.postDelayed(dismiss, 2800);
+        if (observerUnavailable) main.postDelayed(dismiss, 2800);
         Log.i("HyperPriv","appearance hit os4_recents_memory");
     }
 

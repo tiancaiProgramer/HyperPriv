@@ -186,14 +186,15 @@ final class NetworkSpeedAppearance {
         int preferredUnit = hooks.value(SPEED_UNIT);
         if (layout == 0 && preferredUnit == 0) return;
         boolean bits = preferredUnit == 2;
+        boolean compact = preferredUnit == 3;
         if (layout == 0) {
-            String[] combined = format(up + down, bits);
+            String[] combined = format(up + down, bits, compact);
             write(number, combined[0]);
             write(unit, combined[1]);
             view.setContentDescription(combined[0] + " " + combined[1]);
         } else {
-            String[] transmit = format(up, bits);
-            String[] receive = format(down, bits);
+            String[] transmit = format(up, bits, compact);
+            String[] receive = format(down, bits, compact);
             String tx = "↑" + transmit[0] + transmit[1];
             String rx = "↓" + receive[0] + receive[1];
             if (layout == 1) {
@@ -270,11 +271,12 @@ final class NetworkSpeedAppearance {
         rx = nextRx;
     }
 
-    private static String[] format(double bytes, boolean bits) {
+    private static String[] format(double bytes, boolean bits, boolean compact) {
         double count = bits ? bytes * 8 : bytes;
         int base = bits ? 1000 : 1024;
         int index = 0;
         String[] labels = bits ? new String[]{"b/s", "Kb/s", "Mb/s", "Gb/s"}
+                : compact ? new String[]{"B/s", "K/s", "M/s", "G/s"}
                 : new String[]{"B/s", "KB/s", "MB/s", "GB/s"};
         while (count >= base && index + 1 < labels.length) {
             count /= base;

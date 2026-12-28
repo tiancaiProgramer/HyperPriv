@@ -318,12 +318,14 @@ final class SignalGlyph extends Drawable {
             float size = radius * 1.45f * factor;
             // Keep a fixed gutter across the midpoint, even at 23:59 and 100% battery.
             float outerHalfWidth = span + paint.getStrokeWidth() / 2;
-            float columnCenter = outerHalfWidth / 2;
+            boolean seconds = clockText.length() > 5;
+            float shift = seconds ? outerHalfWidth * .25f : 0f;
+            float columnCenter = (outerHalfWidth + shift) / 2;
             float arcInset = paint.getStrokeWidth() + radius * .134f;
             float clockStart = x - outerHalfWidth + arcInset + radius * .09f;
-            float clockEnd = x - radius * .07f;
+            float clockEnd = x + shift - radius * .07f;
             fitNetworkLabel(clockText, size, clockEnd - clockStart);
-            fitNetworkLabel(percentage, typePaint.getTextSize(), span * .69f);
+            fitNetworkLabel(percentage, typePaint.getTextSize(), span * .69f - shift);
             float baseline = y - (typePaint.ascent() + typePaint.descent()) / 2;
             float fittedSize = typePaint.getTextSize();
             int save = canvas.save();

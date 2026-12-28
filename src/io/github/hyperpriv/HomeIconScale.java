@@ -40,6 +40,19 @@ final class HomeIconScale {
         return Math.max(min, Math.min(max, base * percent / 100f));
     }
 
+    // The provider rejects even a one-ULP overshoot from base * 1.2f.
+    float foldTarget() {
+        if (cellWidth==254) return 198f/254;
+        if (cellWidth==224) return .78f;
+        throw new IllegalStateException("Unknown Fold grid");
+    }
+
+    boolean verifiedFoldGrid() {
+        boolean cover=cellWidth==254 && min==.52f && Math.abs(base-165f/254)<.00001f;
+        boolean inner=cellWidth==224 && min==.54f && base==.65f;
+        return (cover || inner) && (max==(cover?.69f:.68f) || max==foldTarget());
+    }
+
     boolean sameGrid(HomeIconScale other) {
         return other != null && min == other.min && max == other.max && base == other.base
                 && cellWidth == other.cellWidth;

@@ -1,5 +1,7 @@
 # HyperPriv
 
+[0.4.9-test160 测试版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-test160) 新增 MIX Fold 3 OS4 桌面图标 120% 和重启自动恢复。[适用版本、使用方法与实测记录](TEST160.md)
+
 当前正式版为 **0.4.9-r5 / versionCode 154**。适配 MIX Fold 3 的 HyperOS 4 原生桌面、最近任务内存提示、状态栏和相机。沿用同一 APK。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r5) · [实测范围与升级说明](RELEASE-NOTES.md)
 
 小更新保留基础版本号，递增修订号（如 `0.4.9-r3 → 0.4.9-r4`）。大更新提升基础版本号（如 `0.4.9 → 0.4.10`）。

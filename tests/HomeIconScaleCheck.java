@@ -9,6 +9,12 @@ public final class HomeIconScaleCheck {
     public static void main(String[] args) {
         HomeIconScale scale=HomeIconScale.parse(SAMPLE);
         require(scale != null && scale.percent(scale.min)==80 && scale.percent(scale.current)==106);
+        require(scale.verifiedFoldGrid() && scale.foldTarget()==.77952754f);
+        require(!HomeIconScale.parse(SAMPLE.replace("254","240")).verifiedFoldGrid());
+        require(!HomeIconScale.parse(SAMPLE.replace("iconMaxScale=0.69","iconMaxScale=0.75")).verifiedFoldGrid());
+        HomeIconScale inner=HomeIconScale.parse(SAMPLE.replace("254","224").replace("0.6496063","0.65")
+                .replace("0.52","0.54").replace("0.69","0.78"));
+        require(inner.verifiedFoldGrid() && inner.percent(inner.current)==120 && inner.foldTarget()==inner.max);
         require(scale.value(80)==.52f && scale.value(100)==scale.base && scale.value(106)==.69f);
         require(scale.value(150)==.69f && scale.value(1)==.52f);
         require(!scale.sameGrid(HomeIconScale.parse(SAMPLE.replace("254","311"))));
