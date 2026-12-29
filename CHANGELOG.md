@@ -1,3 +1,8 @@
+# 0.4.9-r6 / versionCode 161 · 正式版
+
+- 「关于」新增问题反馈入口。GitHub 支持 Bug、兼容性和功能建议三类中文表单。
+- 合入 test160 的折叠屏桌面图标 120% 实验功能、最近任务内存去重、时钟唤醒刷新和精简网速单位。[发布说明](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r6)
+
 # 0.4.9-test160 / versionCode 160 · 测试版
 
 - 新增 MIX Fold 3 指定 OS4 桌面图标 120% 与自动恢复，调整最近任务内存提示、秒钟唤醒刷新和精简网速单位。[测试说明](TEST160.md)

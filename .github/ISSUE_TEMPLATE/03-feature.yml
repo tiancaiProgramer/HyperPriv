@@ -1,0 +1,26 @@
+name: 功能建议
+description: 提出新功能或改进现有操作
+title: "[建议] "
+body:
+  - type: markdown
+    attributes:
+      value: 请先搜索已有建议。内容公开，附图前请遮挡个人信息。
+  - type: textarea
+    id: context
+    attributes:
+      label: 使用场景
+      description: 你想完成什么操作？现在遇到哪些不便？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望怎样改进
+      description: 可以举例说明选项放在哪里、开启和关闭后分别有什么效果。
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: 参考资料（选填）
+      description: 可附示意图、相关链接或受影响的机型和系统版本。

@@ -1,8 +1,14 @@
 # HyperPriv
 
-[0.4.9-test160 测试版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-test160) 新增 MIX Fold 3 OS4 桌面图标 120% 和重启自动恢复。[适用版本、使用方法与实测记录](TEST160.md)
+当前正式版为 **0.4.9-r6 / versionCode 161**。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r6) · [实测范围与升级说明](RELEASE-NOTES.md)
 
-当前正式版为 **0.4.9-r5 / versionCode 154**。适配 MIX Fold 3 的 HyperOS 4 原生桌面、最近任务内存提示、状态栏和相机。沿用同一 APK。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r5) · [实测范围与升级说明](RELEASE-NOTES.md)
+MIX Fold 3 指定 OS4 桌面新增图标 120% 实验选项和重启自动恢复。改进最近任务内存提示和唤醒后的时钟秒显，新增精简网速单位。
+
+## 问题反馈
+
+在「关于 → 问题反馈」中选择类型，或直接使用 [Bug 反馈](https://github.com/tiancaiProgramer/HyperPriv/issues/new?template=01-bug.yml)、[兼容性反馈](https://github.com/tiancaiProgramer/HyperPriv/issues/new?template=02-compatibility.yml)、[功能建议](https://github.com/tiancaiProgramer/HyperPriv/issues/new?template=03-feature.yml)。提交前可先[搜索已有问题](https://github.com/tiancaiProgramer/HyperPriv/issues)。反馈内容公开，请遮挡个人信息。
+
+## 版本记录
 
 小更新保留基础版本号，递增修订号（如 `0.4.9-r3 → 0.4.9-r4`）。大更新提升基础版本号（如 `0.4.9 → 0.4.10`）。
 

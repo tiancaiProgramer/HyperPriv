@@ -1,0 +1,42 @@
+name: Bug 反馈
+description: 功能异常、界面错位、卡顿或崩溃
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: 反馈会公开显示。请先搜索已有问题，截图和日志请遮挡账号、手机号、设备标识及通知内容。
+  - type: input
+    id: device
+    attributes:
+      label: 机型和系统版本
+      placeholder: MIX Fold 3，国行 OS4.0.2.0.XMVCNXM
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: HyperPriv 版本
+      description: 可在 HyperPriv 首页顶部查看。
+      placeholder: 0.4.9-r6
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何复现
+      description: 写明开启的选项、操作顺序和出现频率。折叠屏请注明内屏或外屏。
+      placeholder: 开启 Duo 胶囊和显示秒数，息屏一分钟后点亮外屏，重复三次。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 实际表现和预期结果
+      description: 请说明实际发生了什么，以及你期望的行为。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 补充信息（选填）
+      description: 可提供 LSPosed 版本、相关模块、脱敏截图或出错前后的少量日志。

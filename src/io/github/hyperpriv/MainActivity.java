@@ -1215,6 +1215,8 @@ public final class MainActivity extends Activity {
         toggle(box,"实验兼容模式",Compatibility.KEY,"默认开启，可手动关闭。开启后放宽机型、版本及设置构建校验，尝试现有规则，沿用各功能当前开关。方法匹配不代表行为正确；缺失方法跳过，不会补齐尚未实现的功能。切换后重启目标进程，系统层需重启手机。",true);
         link(box,"检查更新","https://github.com/tiancaiProgramer/HyperPriv/releases");
         label(box,"tiancaiProgramer/HyperPriv · 安装包与更新说明",12,MUTED,false);
+        link(box,"问题反馈","https://github.com/tiancaiProgramer/HyperPriv/issues/new/choose");
+        label(box,"在 GitHub 反馈问题、报告兼容性或提出建议。内容公开，提交前请遮挡个人信息。",12,MUTED,false);
         LinearLayout usage=information(box,"usage","使用与恢复");
         label(usage,"开关开启表示执行对应调整；关闭单项后恢复原方法。关闭总开关不会清除独立设置。",12,MUTED,false);
         label(usage,"应用功能需勾选对应作用域；自启动与剪贴板提示需要权限管理作用域。系统层功能还需勾选系统框架，修改选项后重启手机。",12,MUTED,false);
