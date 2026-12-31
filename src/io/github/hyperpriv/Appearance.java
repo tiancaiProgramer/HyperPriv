@@ -2,6 +2,11 @@ package io.github.hyperpriv;
 
 final class Appearance {
     private static final int PILL_EDGE = 13;
+    static boolean aboveChargeFloor(String device, boolean wired, int microamps, int microvolts) {
+        // The piano port reports quick charging even on 5 V / 2 A and 5 V / 3 A.
+        long floor = wired && "piano".equals(device) ? 15_000_000_000_000L : 7_500_000_000_000L;
+        return microamps > 0 && microvolts > 0 && (long) microamps * microvolts > floor;
+    }
     static final int LEGACY_BATTERY_FRAME_STYLE = 1;
     static final int BATTERY_PERCENT_STYLE = 2;
     static final int BATTERY_HIDDEN_STYLE = 3;
@@ -160,6 +165,22 @@ final class Appearance {
         if (original <= 0 || cellWidth <= 0) return Value.HOME_SCALE.initial;
         int cappedPixels = cellWidth * 9 / 10;
         return Math.max(Value.HOME_SCALE.initial, Math.min(Value.HOME_SCALE.max, cappedPixels * 100 / original));
+    }
+
+    static int tabletHomeScaleLimit(int original, int cellWidth, int dockHeight) {
+        // Tablet GridConfig.getDockIconWidth() uses the unscaled icon size.
+        // The same icon must fit the desktop cell and the narrower dock slot.
+        if (dockHeight > 0 && original > 0) {
+            int dockWidth = original + (dockHeight - original) / 2;
+            cellWidth = Math.min(cellWidth, Math.min(dockWidth, dockHeight));
+        }
+        return homeScaleLimit(original, cellWidth);
+    }
+
+    static boolean sideBySideCaption(int mode, int left, int top, int right, int bottom, int width, int height) {
+        return mode == 6 && height > 0 && top == 0 && bottom == height
+                && left >= 0 && right > left && right <= width && right - left < width
+                && (left == 0 || right == width);
     }
 
     static float pillTop(float baseline, float height, float frameHeight, int offset, float density) {

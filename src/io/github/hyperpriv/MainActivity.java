@@ -38,6 +38,12 @@ public final class MainActivity extends Activity {
     private boolean updating;
     private String[] pendingKeyShortcut;
     private static final int KEY_SHORTCUT_REQUEST=704;
+    private static final int INSTALLER_AUTH_DEFAULT=705,INSTALLER_AUTH_ACCOUNT=706;
+    private InstallerSettings.Visit pendingVisit,returningVisit;
+    private String verifyReport,guardReport;
+    private int pendingAuth;
+    private long authStarted;
+    private String defaultReport,accountReport;
     private long lastSaveNotice=-3000;
     private int restoredScroll;
     private final Runnable settingsChanged=()->runOnUiThread(this::refresh);
@@ -47,13 +53,36 @@ public final class MainActivity extends Activity {
         ui=getSharedPreferences("hyperpriv_ui",MODE_PRIVATE);
         restoredScroll=state==null?0:state.getInt("scroll_y",0);
         pendingKeyShortcut=state==null?null:state.getStringArray("pending_key_shortcut");
+        if(state!=null){
+            pendingAuth=state.getInt("pending_auth");
+            authStarted=state.getLong("auth_started");
+            defaultReport=state.getString("default_report");
+            accountReport=state.getString("account_report");
+            pendingVisit=(InstallerSettings.Visit)state.getSerializable("installer_visit");
+            verifyReport=state.getString("verify_report");
+            guardReport=state.getString("guard_report");
+        }
         Settings.changed=settingsChanged;
         render();
     }
-    @Override public void onResume(){super.onResume();Settings.changed=settingsChanged;RuntimeProfile.initializeUi(this);Settings.refreshScopes();render();}
+    @Override public void onResume(){
+        super.onResume();
+        if(pendingVisit!=null){
+            returningVisit=pendingVisit;
+            pendingVisit=null;
+        }
+        Settings.changed=settingsChanged;RuntimeProfile.initializeUi(this);Settings.refreshScopes();render();
+    }
     @Override public void onPause(){restoredScroll=scroll==null?0:scroll.getScrollY();super.onPause();}
     @Override public void onSaveInstanceState(Bundle out){
         out.putStringArray("pending_key_shortcut",pendingKeyShortcut);
+        out.putInt("pending_auth",pendingAuth);
+        out.putLong("auth_started",authStarted);
+        out.putString("default_report",defaultReport);
+        out.putString("account_report",accountReport);
+        out.putSerializable("installer_visit",pendingVisit!=null?pendingVisit:returningVisit);
+        out.putString("verify_report",verifyReport);
+        out.putString("guard_report",guardReport);
         out.putInt("scroll_y",scroll==null?0:scroll.getScrollY());super.onSaveInstanceState(out);
     }
     @Override public void onDestroy(){if(Settings.changed==settingsChanged)Settings.changed=null;super.onDestroy();}
@@ -178,6 +207,10 @@ public final class MainActivity extends Activity {
             boolean trial=compatibility&&(!Compatibility.select(Profiles.ALL,pkg,version,true).isEmpty()||!Compatibility.select(ExtraTargets.ALL,pkg,version,true).isEmpty());
             String status=!supported?(trial?"实验兼容 · 版本未经验证":"未适配"):Profiles.apkHash(pkg,version)!=null?(compatibility?"实验兼容 · 放宽构建校验":"启用时核对构建"):"版本已适配";
             if(RuntimeProfile.eu()&&EuBuild.expectedHash(pkg,version)!=null&&!EuBuild.matches(pkg,version,EuEnvironment.hash(info.applicationInfo.sourceDir))){supported=false;trial=compatibility;status=compatibility?"实验兼容 · EU 构建未经验证":"EU 构建未核对";}
+            if(InstallerUi.PACKAGE.equals(pkg)){
+                status=RuntimeProfile.installerSummary();
+                if(!supported)status+=trial?" · 含实验兼容入口":" · 实验兼容已关闭";
+            }
             return new AppState(supported||trial,"已安装 "+info.versionName+" · "+status,version);
         }catch(Exception e){return new AppState(false,"未安装");}
     }
@@ -221,26 +254,52 @@ public final class MainActivity extends Activity {
             control.setChecked(state!=PackageManager.COMPONENT_ENABLED_STATE_DISABLED&&state!=PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER&&state!=PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED);
         });
     }
+    private boolean showSection(UiCatalog.Section section){
+        // A removed package can still have a restorable backup.
+        if(section.id.equals("reports"))return true;
+        if(section.id.equals("sim")&&wifiOnlyTablet())return false;
+        if(section.id.equals("keys")&&!KeyCompatibility.matched())return false;
+        for(String key:section.keys)if(showOption(key))return true;
+        return false;
+    }
+    private boolean showOption(String key){
+        return !RuntimeProfile.state().hidden(key)
+                &&(!key.equals(HdmiCompatibility.KEY)||RuntimeProfile.hdmiMatch()!=HdmiCompatibility.Match.NONE);
+    }
     private void featureCard(UiCatalog.Group spec){
+        if(spec.id.equals("appearance")){
+            appearanceCard(spec);
+            return;
+        }
         LinearLayout box=appGroup(spec.id,spec.title);label(box,spec.detail,12,MUTED,false);
-        if(spec.id.equals("appearance"))appearanceReloadButton(box,AppearanceReload.Target.SYSTEM_UI);
         for(UiCatalog.Section section:spec.sections){
+            if(!showSection(section))continue;
             LinearLayout options=information(box,"section_"+spec.id+"_"+section.id,section.title);
-            if(spec.id.equals("appearance")){
-                if(section.id.equals("home") && nativeHomeSettings(options))continue;
-                for(String key:section.keys)appearanceSettings(options,key);
-                if(section.id.equals("home"))appearanceReloadButton(options,AppearanceReload.Target.HOME);
-                continue;
-            }
             if(section.id.equals("core")){coreSettings(options);continue;}
             if(section.id.equals("keys")){keySettings(options);continue;}
-            if(section.detail!=null)label(options,section.detail,12,ACCENT,false);
+            boolean matchedInstaller=section.id.equals("installer")&&RuntimeProfile.exactInstallerUi(appState(InstallerUi.PACKAGE).version);
+            if(section.detail!=null)label(options,matchedInstaller?"安装器设置、安装检测与安装限制。":section.detail,12,ACCENT,false);
+            if(matchedInstaller){
+                options.addView(new InstallerPanel());
+                installerAuthTest(information(options,"installer_auth_compare","原生认证对照测试"));
+                label(options,"模块选项",14,INK,true);
+                label(options,"此版本保留安装解析、来源授权和账号验证。下方数字表示已匹配的入口数，不代表已实际触发。",12,MUTED,false);
+            }
             if (section.id.equals("reports")) telemetryPackageSettings(options);
             for(String key:section.keys){
-                if (TelemetryPackages.managesHook(key)) continue;
+                if (!showOption(key)||TelemetryPackages.managesHook(key)) continue;
                 AppState state=appState(UiCatalog.target(key));String note=UiCatalog.note(key);boolean available=state.supported;
                 if(ExtraFeatures.get(key)!=null&&!key.equals(HdmiCompatibility.KEY)){String hookKey=key.equals("clipboard_close_once")?"clipboard_toast":key;available=available&&(key.equals("guard_environment")||(Compatibility.supports(ExtraTargets.ALL,hookKey,UiCatalog.target(key),state.version,selected(Compatibility.KEY))||Compatibility.supports(Profiles.ALL,hookKey,UiCatalog.target(key),state.version,selected(Compatibility.KEY))));}
-                if(available&&state.text.contains("实验兼容"))note=(note==null?"":note+"\n")+"实验兼容：可尝试开启，是否生效以加载与命中日志为准。";
+                String target=UiCatalog.target(key);
+                FeaturePresence.Coverage match=RuntimeProfile.coverage(target,key);
+                boolean exactUi=InstallerUi.PACKAGE.equals(target)&&InstallerUi.handles(key)&&RuntimeProfile.exactInstallerUi(state.version);
+                if(exactUi)available=true;
+                if(key.equals("guards")&&match!=null&&match.found<match.total)note="部分入口不匹配，系统仍可能要求验证。";
+                if(match!=null&&match.complete&&match.found==0&&!key.equals("core_system_update"))continue;
+                if(available&&match!=null){
+                    String prefix=exactUi?"本机构建 · ":state.text.contains("实验兼容")?"实验兼容 · ":"";
+                    note=(note==null?"":note+"\n")+prefix+match.label();
+                }else if(available&&state.text.contains("实验兼容"))note=(note==null?"":note+"\n")+"实验兼容，可尝试开启，是否生效以加载与命中日志为准。";
                 if(!available)note=(note==null?"":note+"\n")+(key.equals(HdmiCompatibility.KEY)?state.text+"。":"对应入口尚未适配或组件未安装，原有设置已保留。");
                 toggle(options,UiCatalog.label(key),key,note,available);
             }
@@ -249,6 +308,184 @@ public final class MainActivity extends Activity {
                 opacityOption(options);
                 textOption(options,"剪贴板提示关闭按钮文字","clipboard_close_text","留空沿用原文字，最多 20 个字。",false);
             }
+        }
+    }
+
+    private void installerAuthTest(LinearLayout options){
+        label(options,"由系统安装器处理，仅显示返回码和耗时，不修改设置。未弹窗时，返回 OK 不代表已核验身份。",12,MUTED,false);
+        LinearLayout row=new LinearLayout(this);
+        options.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        for(int request:new int[]{INSTALLER_AUTH_DEFAULT,INSTALLER_AUTH_ACCOUNT}){
+            boolean account=request==INSTALLER_AUTH_ACCOUNT;
+            TextView button=label(row,account?"测试账号优先":"测试默认认证",14,ACCENT,true);
+            button.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+            clickable(button);
+            button.setOnClickListener(v->launchInstallerAuth(request));
+            TextView report=label(options,"",12,INK,false);
+            refreshers.add(()->{
+                String text=account?accountReport:defaultReport;
+                report.setVisibility(text==null?View.GONE:View.VISIBLE);
+                report.setText((account?"账号优先：":"默认认证：")+text);
+            });
+        }
+    }
+
+    private void launchInstallerAuth(int request){
+        if(!hasWindowFocus()||pendingAuth!=0||pendingVisit!=null)return;
+        Intent intent=new Intent("com.miui.security.security_mode.AUTHORIZE")
+                .setClassName(InstallerUi.PACKAGE,"com.miui.packageInstaller.ui.secure.SecurityAuthorizeActivity")
+                .putExtra("app_name","HyperPriv")
+                .putExtra("title","HyperPriv · 原生认证测试")
+                .putExtra("msg","仅测试系统认证结果回传，不修改安装器设置。");
+        if(request!=INSTALLER_AUTH_DEFAULT)intent.putExtra("auth_type",3);
+        try{
+            PackageInfo info=getPackageManager().getPackageInfo(InstallerUi.PACKAGE,0);
+            if(!InstallerUi.matches(info.getLongVersionCode(),EuEnvironment.hash(info.applicationInfo.sourceDir))){
+                authReport(request,"安装器构建已变化，未发起测试");
+                return;
+            }
+            pendingAuth=request;
+            authStarted=SystemClock.elapsedRealtime();
+            authReport(request,"已请求，尚未收到回调");
+            startActivityForResult(intent,request);
+        }catch(PackageManager.NameNotFoundException|ActivityNotFoundException|SecurityException error){
+            pendingAuth=0;
+            authReport(request,"未能启动 · "+error.getClass().getSimpleName());
+        }
+    }
+
+    private void authReport(int request,String text){
+        if(request==INSTALLER_AUTH_ACCOUNT)accountReport=text;
+        else defaultReport=text;
+        refresh();
+    }
+
+    private final class InstallerPanel extends LinearLayout {
+        private final TextView verify,guard,notice;
+        private InstallerSettings state;
+        private boolean busy;
+
+        InstallerPanel(){
+            super(MainActivity.this);
+            setOrientation(VERTICAL);
+            label(this,"安装器设置 · Root",14,INK,true);
+            label(this,"点击下方任一项进入系统设置。由你确认修改，返回后自动核对两项状态。",12,MUTED,false);
+            verify=settingRow("应用安全验证",true);
+            guard=settingRow("安全守护",false);
+            notice=label(this,"",12,MUTED,false);
+            clickable(notice);
+            notice.setOnClickListener(v->request(InstallerSettings.Action.READ));
+        }
+
+        @Override public void onVisibilityAggregated(boolean visible){
+            super.onVisibilityAggregated(visible);
+            if(visible&&!busy)request(InstallerSettings.Action.READ);
+        }
+
+        private TextView settingRow(String title,boolean verification){
+            LinearLayout row=new LinearLayout(getContext());
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(48));
+            label(row,title,14,INK,false).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+            TextView view=label(row,"读取中",13,MUTED,false);
+            view.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+            TextView settings=label(row,"设置 ↗",13,ACCENT,false);
+            settings.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+            settings.setPadding(dp(16),0,0,0);
+            addView(row);
+            TextView report=label(this,"",12,INK,false);
+            refreshers.add(()->{
+                String text=verification?verifyReport:guardReport;
+                report.setVisibility(text==null?GONE:VISIBLE);
+                report.setText(text==null?"":"上次返回时核对\n"+text);
+            });
+            row.setFocusable(true);
+            row.setContentDescription("打开"+title+"系统设置");
+            row.setOnClickListener(v->{
+                if(busy||pendingAuth!=0||pendingVisit!=null)return;
+                if(state==null||returningVisit!=null){request(InstallerSettings.Action.READ);return;}
+                pendingVisit=new InstallerSettings.Visit(verification,state);
+                if(verification)request(InstallerSettings.Action.VERIFY);
+                else try{
+                    startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("miui_packageinstaller://com.miui.packageinstaller/"
+                            +(Boolean.TRUE.equals(state.guard)?"safe_mode_settings":"safe_mode")))
+                            .setPackage(InstallerUi.PACKAGE));
+                }catch(ActivityNotFoundException|SecurityException error){
+                    pendingVisit=null;
+                    Toast.makeText(getContext(),"无法打开安全守护",Toast.LENGTH_SHORT).show();
+                }
+            });
+            return view;
+        }
+
+        private String status(Boolean value){
+            return value==null?"状态未知":value?"已开启":"已关闭";
+        }
+
+        private void request(InstallerSettings.Action action){
+            if(busy)return;
+            busy=true;
+            // A launch command may finish before the settings page is dismissed.
+            // Only an explicit READ after resume can complete the comparison.
+            InstallerSettings.Visit visit=action==InstallerSettings.Action.READ?returningVisit:null;
+            notice.setEnabled(false);
+            notice.setText(action==InstallerSettings.Action.READ?"正在读取安装器设置…":"正在处理…");
+            new Thread(()->{
+                try{
+                    InstallerSettings result=InstallerSettings.run(getApplicationContext(),action);
+                    runOnUiThread(()->{
+                        if(isAttachedToWindow()&&visit!=null&&visit==returningVisit){
+                            if(visit.verification)verifyReport=visit.report(result);
+                            else guardReport=visit.report(result);
+                            returningVisit=null;
+                            refresh();
+                        }
+                        showState(result,null);
+                    });
+                }catch(InterruptedException interrupted){
+                    Thread.currentThread().interrupt();
+                    runOnUiThread(()->showState(null,"操作已中断"));
+                }catch(InstallerSettings.Failure error){
+                    runOnUiThread(()->showState(null,error.getMessage()));
+                }catch(java.io.IOException|RuntimeException error){
+                    runOnUiThread(()->showState(null,"读取异常 · "+error.getClass().getSimpleName()));
+                }
+            },"HyperPriv-installer").start();
+        }
+
+        private void showState(InstallerSettings result,String error){
+            busy=false;
+            if(!isAttachedToWindow())return;
+            if(error!=null)pendingVisit=null;
+            state=result;
+            String verified=status(state==null?null:state.verify);
+            String guarded=status(state==null?null:state.guard);
+            verify.setText(verified);
+            guard.setText(guarded);
+            notice.setEnabled(true);
+            notice.setTextColor(error==null?MUTED:ACCENT);
+            notice.setText(error==null?"刷新状态":"读取失败："+error+" · 点击重试");
+        }
+    }
+
+    private void appearanceCard(UiCatalog.Group spec){
+        List<UiCatalog.Section> sections=new ArrayList<>();
+        List<String> titles=new ArrayList<>();
+        for(UiCatalog.Section section:spec.sections){
+            boolean show=section.id.equals("home")&&RuntimeProfile.usesNativeHome();
+            for(String key:section.keys)if(RuntimeProfile.hasAppearance(key))show=true;
+            if(show){sections.add(section);titles.add(section.title);}
+        }
+        if(sections.isEmpty())return;
+        LinearLayout box=appGroup(spec.id,spec.title);
+        label(box,String.join("、",titles)+"。",12,MUTED,false);
+        if(RuntimeProfile.hasAppearance(Appearance.STATUS)||RuntimeProfile.hasAppearance(Appearance.GESTURE))
+            appearanceReloadButton(box,AppearanceReload.Target.SYSTEM_UI);
+        for(UiCatalog.Section section:sections){
+            LinearLayout options=information(box,"section_"+spec.id+"_"+section.id,section.title);
+            if(section.id.equals("home")&&nativeHomeSettings(options))continue;
+            for(String key:section.keys)if(RuntimeProfile.hasAppearance(key))appearanceSettings(options,key);
+            if(section.id.equals("home"))appearanceReloadButton(options,AppearanceReload.Target.HOME);
         }
     }
 
@@ -359,16 +596,10 @@ public final class MainActivity extends Activity {
         },"HyperPriv-HomeScale").start();
     }
     private void appearanceSettings(LinearLayout box,String key){
-        if(RuntimeProfile.state().hidden(key)){
-            label(box,"本机未安装对应应用。",12,MUTED,false);
-            return;
-        }
         AppearanceSupport.Match match=RuntimeProfile.appearanceMatch(key);
         boolean available=match==AppearanceSupport.Match.EXACT
                 ||(match==AppearanceSupport.Match.COMPATIBLE&&selected(Compatibility.KEY));
-        String note=match==AppearanceSupport.Match.COMPATIBLE
-                ?(available?"实验兼容 · 已匹配入口":"开启实验兼容模式后可用")
-                :selected(Compatibility.KEY)?"实验兼容 · 未匹配当前应用入口":"当前应用构建未匹配，可开启实验兼容模式尝试";
+        String note=available?"实验兼容 · 已匹配入口":"开启实验兼容模式后可用";
         if(key.equals(Appearance.WATERMARK)&&match==AppearanceSupport.Match.COMPATIBLE&&available)
             note="实验兼容 · 在相机中正常下载，HyperPriv 自动保留已下载完整的限定水印。设置后重新打开相机。";
         if(key.equals(Appearance.STATUS)&&match==AppearanceSupport.Match.COMPATIBLE&&available)
@@ -382,7 +613,9 @@ public final class MainActivity extends Activity {
             }
         }
         if(key.equals(Appearance.RECENTS_MEMORY)&&available)
-            note=(match==AppearanceSupport.Match.COMPATIBLE?"实验兼容 · ":"")+"在桌面设置开启「显示内存信息」，再重启系统桌面。最近任务按 GiB 显示可用内存和系统可用的物理内存总量，排除内存扩展。";
+            note=(match==AppearanceSupport.Match.COMPATIBLE?"实验兼容 · ":"")
+                    +(wifiOnlyTablet()?"开启后重启系统桌面。":"在桌面设置开启「显示内存信息」，再重启系统桌面。")
+                    +"最近任务按 GiB 显示可用内存和物理内存总量，排除内存扩展。";
         toggle(box,UiCatalog.label(key),key,note,available);
         if(!available)return;
         if(key.equals(Appearance.RECENTS_MEMORY))return;
@@ -390,23 +623,31 @@ public final class MainActivity extends Activity {
         refreshers.add(()->values.setVisibility(selected(key)?View.VISIBLE:View.GONE));
         switch(key){
             case Appearance.STATUS:
-                LinearLayout notifications=information(values,"appearance_notification_options","通知图标");
-                systemSetting(notifications,"通知图标显示个数",nativeStatusIcons("show_notification_icon_count"));
-                label(notifications,"自定义上限设为「跟随系统」时，使用系统设置的个数。",12,MUTED,false);
-                appearanceOptions(notifications,Appearance.Value.NOTIFICATIONS);
+                if(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.NOTIFICATIONS)){
+                    LinearLayout notifications=information(values,"appearance_notification_options","通知图标");
+                    systemSetting(notifications,"通知图标显示个数",nativeStatusIcons("show_notification_icon_count"));
+                    label(notifications,"自定义上限设为「跟随系统」时，使用系统设置的个数。",12,MUTED,false);
+                    appearanceOptions(notifications,Appearance.Value.NOTIFICATIONS);
+                }
                 statusNetworkAndBattery(values);
-                LinearLayout clock=information(values,"appearance_clock_options","时钟");
-                systemSetting(clock,"12／24 小时制",new Intent(android.provider.Settings.ACTION_DATE_SETTINGS));
-                appearanceOptions(clock,Appearance.Value.CLOCK_POSITION,Appearance.Value.CLOCK_SECONDS,
-                        Appearance.Value.CLOCK_DATE,Appearance.Value.CLOCK_SIZE);
-                LinearLayout speed=information(values,"appearance_speed_options","实时网速");
-                if(!systemSetting(speed,"显示实时网速",nativeStatusIcons("setting_network_speed")))
-                    label(speed,"需先在系统的状态栏设置中开启实时网速。",12,MUTED,false);
-                appearanceOptions(speed,Appearance.Value.SUCCESSION,Appearance.Value.SPEED_UNIT,
-                        Appearance.Value.SPEED_THRESHOLD,Appearance.Value.SPEED_SIZE,Appearance.Value.SPEED_GAP);
-                LinearLayout spacing=information(values,"appearance_layout_options","布局微调");
-                appearanceOptions(spacing,
-                        Appearance.Value.START_MARGIN,Appearance.Value.END_MARGIN,Appearance.Value.ICON_GAP);
+                if(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.CLOCK_POSITION)){
+                    LinearLayout clock=information(values,"appearance_clock_options","时钟");
+                    systemSetting(clock,"12／24 小时制",new Intent(android.provider.Settings.ACTION_DATE_SETTINGS));
+                    appearanceOptions(clock,Appearance.Value.CLOCK_POSITION,Appearance.Value.CLOCK_SECONDS,
+                            Appearance.Value.CLOCK_DATE,Appearance.Value.CLOCK_SIZE);
+                }
+                if(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SUCCESSION)){
+                    LinearLayout speed=information(values,"appearance_speed_options","实时网速");
+                    if(!systemSetting(speed,"显示实时网速",nativeStatusIcons("setting_network_speed")))
+                        label(speed,"需先在系统的状态栏设置中开启实时网速。",12,MUTED,false);
+                    appearanceOptions(speed,Appearance.Value.SUCCESSION,Appearance.Value.SPEED_UNIT,
+                            Appearance.Value.SPEED_THRESHOLD,Appearance.Value.SPEED_SIZE,Appearance.Value.SPEED_GAP);
+                }
+                if(RuntimeProfile.hasAnyAppearanceOption(Appearance.Value.START_MARGIN,Appearance.Value.ICON_GAP)){
+                    LinearLayout spacing=information(values,"appearance_layout_options","布局微调");
+                    appearanceOptions(spacing,
+                            Appearance.Value.START_MARGIN,Appearance.Value.END_MARGIN,Appearance.Value.ICON_GAP);
+                }
                 break;
             case Appearance.ICONS: appearanceOptions(values,Appearance.Value.HOME_SCALE);break;
             case Appearance.GESTURE:
@@ -447,7 +688,32 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    private boolean wifiOnlyTablet(){
+        PackageManager pm=getPackageManager();
+        // In freeform HyperOS can report the narrow window as the smallest screen.
+        boolean tablet=android.content.res.Resources.getSystem().getConfiguration().smallestScreenWidthDp>=600;
+        if(!tablet&&Build.VERSION.SDK_INT>=30){
+            android.graphics.Rect screen=getWindowManager().getMaximumWindowMetrics().getBounds();
+            tablet=Math.min(screen.width(),screen.height())>=dp(600);
+        }
+        return tablet
+                &&!pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+                &&!pm.hasSystemFeature("android.hardware.telephony.data")
+                &&!pm.hasSystemFeature("android.hardware.telephony.radio.access");
+    }
+    private boolean hasCutoutOption(){
+        // A foldable can switch to another panel. Do not infer its cover from the inner display.
+        if(!wifiOnlyTablet()||Build.VERSION.SDK_INT<30)return true;
+        android.view.Display display=getDisplay();
+        if(display==null)return true;
+        android.view.DisplayCutout cutout=display.getCutout();
+        return cutout!=null&&cutout.getBoundingRects().size()==1;
+    }
     private void statusNetworkAndBattery(LinearLayout parent){
+        boolean wifiOnly=wifiOnlyTablet();
+        boolean signals=RuntimeProfile.appearanceOptionAvailable(Appearance.Value.SIGNAL);
+        boolean indicatorsAvailable=!wifiOnly&&(signals||RuntimeProfile.appearanceOptionAvailable(Appearance.Value.NETWORK_ORDER));
+        if(!signals&&!indicatorsAvailable&&!RuntimeProfile.appearanceOptionAvailable(Appearance.Value.BATTERY))return;
         LinearLayout group=information(parent,"appearance_network_options","信号与电量");
         appearanceOptions(group,Appearance.Value.SIGNAL);
         LinearLayout signalTuning=vertical();
@@ -482,18 +748,19 @@ public final class MainActivity extends Activity {
         appearanceOptions(cutout,Appearance.Value.CUTOUT_RING_PERCENT,
                 Appearance.Value.CUTOUT_RING_GAP,Appearance.Value.CUTOUT_RING_STROKE);
 
-        LinearLayout indicators=information(group,"appearance_network_indicators","信号标记与排序");
-        appearanceOptions(indicators,Appearance.Value.MOBILE_TYPE);
-        LinearLayout duoIndicators=vertical();
-        indicators.addView(duoIndicators);
-        if(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.MOBILE_HD))
-            appearanceSwitch(duoIndicators,Appearance.Value.MOBILE_HD,"隐藏 VoLTE 标记",1);
-        systemSetting(indicators,"VoLTE／VoWiFi 通话",new Intent(android.provider.Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
-                .setPackage("com.android.settings"));
-        LinearLayout standaloneIndicators=vertical();
+        LinearLayout indicators=indicatorsAvailable?information(group,"appearance_network_indicators","信号标记与排序"):group;
+        LinearLayout duoIndicators=vertical(),standaloneIndicators=vertical();
+        if(indicatorsAvailable){
+            appearanceOptions(indicators,Appearance.Value.MOBILE_TYPE);
+            indicators.addView(duoIndicators);
+            if(RuntimeProfile.appearanceOptionAvailable(Appearance.Value.MOBILE_HD))
+                appearanceSwitch(duoIndicators,Appearance.Value.MOBILE_HD,"隐藏 VoLTE 标记",1);
+            if(signals)systemSetting(indicators,"VoLTE／VoWiFi 通话",new Intent(android.provider.Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
+                    .setPackage("com.android.settings"));
+            appearanceOptions(standaloneIndicators,Appearance.Value.NETWORK_ORDER,Appearance.Value.MOBILE_HD);
+        }
         indicators.addView(standaloneIndicators);
-        appearanceOptions(standaloneIndicators,Appearance.Value.NETWORK_ORDER,
-                Appearance.Value.MOBILE_HD,Appearance.Value.MOBILE_ACTIVITY);
+        appearanceOptions(standaloneIndicators,Appearance.Value.MOBILE_ACTIVITY);
         refreshers.add(()->{
             boolean duo=isDuoSelected();
             int signal=appearanceValue(Appearance.Value.SIGNAL);
@@ -508,7 +775,7 @@ public final class MainActivity extends Activity {
             standaloneIndicators.setVisibility(duo?View.GONE:View.VISIBLE);
 
             int battery=appearanceValue(Appearance.Value.BATTERY);
-            if(!RuntimeProfile.batteryStyleAvailable(battery))battery=Appearance.Value.BATTERY.initial;
+            if(!RuntimeProfile.batteryStyleAvailable(battery)||(battery==Appearance.BATTERY_CUTOUT_STYLE&&!hasCutoutOption()))battery=Appearance.Value.BATTERY.initial;
             boolean topBarSelected=battery==Appearance.BATTERY_TOP_STYLE||(battery==0&&NativeBatteryStyle.available(this)
                     &&NativeBatteryStyle.current(this)==NativeBatteryStyle.TOP_BAR.systemValue);
             topBar.setVisibility(topBarSelected&&RuntimeProfile.appearanceOptionAvailable(Appearance.Value.TOP_BAR_PERCENT)
@@ -541,11 +808,8 @@ public final class MainActivity extends Activity {
     }
     private void appearanceOptions(LinearLayout box,Appearance.Value... fields){
         for(Appearance.Value value:fields){
-            if(value==Appearance.Value.NETWORK_ORDER){
-                appearanceChoice(box,value);
-            }else if(!RuntimeProfile.appearanceOptionAvailable(value)){
-                label(box,value.label+" · 未匹配当前系统入口",14,MUTED,false);
-            }else if(value.choices==null){
+            if(!RuntimeProfile.appearanceOptionAvailable(value))continue;
+            if(value.choices==null){
                 appearanceSlider(box,value);
             }else if(value.choices.length==2){
                 appearanceSwitch(box,value,value.label,1);
@@ -584,17 +848,10 @@ public final class MainActivity extends Activity {
         LinearLayout row=vertical();
         row.setMinimumHeight(dp(56));row.setFocusable(true);row.setPadding(0,gap(6),0,gap(6));
         parent.addView(row,new LinearLayout.LayoutParams(-1,-2));
-        label(row,value.label,14,INK,false);
+        String titleLabel=value==Appearance.Value.SIGNAL&&wifiOnlyTablet()?"Wi-Fi 与电量样式":value.label;
+        label(row,titleLabel,14,INK,false);
         TextView current=label(row,"",12,MUTED,false);
-        boolean available=RuntimeProfile.appearanceOptionAvailable(value);
         refreshers.add(()->{
-            row.setEnabled(available);
-            row.setClickable(available);
-            row.setFocusable(available);
-            if(!available){
-                current.setText("未匹配当前系统入口");
-                return;
-            }
             int stored=appearanceValue(value);
             String title=choices[stored];
             if(value==Appearance.Value.CLOCK_POSITION && stored==Appearance.CLOCK_STATUS_END)
@@ -612,7 +869,6 @@ public final class MainActivity extends Activity {
             current.setText((title==null?value.display(stored)+"（与系统当前相同）":title)+"  ›");
         });
         row.setOnClickListener(v->{
-            if(!available)return;
             int selected=appearanceValue(value);
             if(nativeBattery&&selected==0){
                 int systemValue=NativeBatteryStyle.current(this);
@@ -625,7 +881,7 @@ public final class MainActivity extends Activity {
                 visibleTitles.set(indices.indexOf(Appearance.CLOCK_STATUS_END),rightClockTitle());
             }
             new android.app.AlertDialog.Builder(this)
-                .setTitle(value.label)
+                .setTitle(titleLabel)
                 .setSingleChoiceItems(visibleTitles.toArray(new String[0]),indices.indexOf(selected),(dialog,index)->{
                     int choice=indices.get(index);
                     if(nativeBattery&&choice<0)
@@ -644,7 +900,12 @@ public final class MainActivity extends Activity {
     }
     private String[] appearanceChoices(Appearance.Value value,boolean nativeBattery){
         String[] options=value.choices.clone();
+        if(value==Appearance.Value.SIGNAL&&wifiOnlyTablet()){
+            options[Appearance.SPLIT_SIGNAL_STYLE]=null;
+            options[Appearance.DUO_SIGNAL_STYLE]=null;
+        }
         if(value==Appearance.Value.BATTERY){
+            if(!hasCutoutOption())options[Appearance.BATTERY_CUTOUT_STYLE]=null;
             if(!nativeBattery)options[0]="当前电池样式（系统）";
             for(int mode=1;mode<options.length;mode++)
                 if(!RuntimeProfile.batteryStyleAvailable(mode))options[mode]=null;
@@ -1133,6 +1394,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==INSTALLER_AUTH_DEFAULT||request==INSTALLER_AUTH_ACCOUNT){
+            if(pendingAuth!=request)return;
+            pendingAuth=0;
+            long elapsed=SystemClock.elapsedRealtime()-authStarted;
+            String code=result==RESULT_OK?"RESULT_OK":result==RESULT_CANCELED?"RESULT_CANCELED":"其他返回码";
+            // Diagnostics only. Do not inspect returned extras or use the result as authorization.
+            authReport(request,code+" ("+result+") · "+elapsed+" ms");
+            return;
+        }
         if(request!=KEY_SHORTCUT_REQUEST)return;
         String[] target=pendingKeyShortcut;
         pendingKeyShortcut=null;

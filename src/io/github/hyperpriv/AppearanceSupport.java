@@ -27,8 +27,15 @@ final class AppearanceSupport {
     static final String STATUS_ICONS = "com.android.systemui.statusbar.views.MiuiStatusIconContainer";
     static final String MOBILE = "com.android.systemui.statusbar.pipeline.mobile.ui.view.ModernStatusBarMobileView";
     static final String SLOTS = "com.android.systemui.statusbar.phone.ui.StatusBarIconList";
-    static final String HOME_CONFIG = "com.miui.home.common.gridconfig.GridConfig$IconConfig";
-    static final String LEGACY_HOME_CONFIG = "com.miui.home.launcher.GridConfig$IconConfig";
+    enum HomeGrid {
+        MODERN("com.miui.home.common.gridconfig.GridConfig$IconConfig", "mCellWidth"),
+        LEGACY("com.miui.home.launcher.GridConfig$IconConfig", "mCellWidth"),
+        TABLET("com.miui.home.launcher.grid.GridConfig", "cellSize");
+
+        final String owner, cell;
+        HomeGrid(String owner, String cell) { this.owner = owner; this.cell = cell; }
+    }
+
 
     static final String SLOT_FACTORY = "com.android.systemui.statusbar.dagger."
             + "CentralSurfacesDependenciesModule_ProvideStatusBarIconListFactory";
@@ -37,6 +44,10 @@ final class AppearanceSupport {
     static final String BATTERY_VISIBILITY_OS4 = "updateVisibility$6";
 
     enum Match { NONE, EXACT, COMPATIBLE }
+    static boolean showEntry(Match match, boolean hidden) {
+        // Compatible entries remain discoverable before experimental mode is turned on.
+        return !hidden && (match == Match.EXACT || match == Match.COMPATIBLE);
+    }
 
     enum StatusPart {
         NOTIFICATION_LIMIT(true, Arrays.asList(field(NOTIFICATIONS, "mMaxIcons", "I")),
@@ -126,6 +137,10 @@ final class AppearanceSupport {
             this.match = match;
             this.parts = Collections.unmodifiableSet(parts);
         }
+        boolean supportsAny(Appearance.Value... values) {
+            for (Appearance.Value value : values) if (supports(value)) return true;
+            return false;
+        }
         boolean supports(Appearance.Value value) {
             if (value == Appearance.Value.BATTERY)
                 return parts.contains(StatusPart.BATTERY_STYLE) || parts.contains(StatusPart.BATTERY_RINGS)
@@ -196,10 +211,10 @@ final class AppearanceSupport {
         if (!compatibility) return Match.NONE;
         String[] apkPaths = apkPaths(path, splits);
         if (home) {
-            for (String config : new String[]{HOME_CONFIG, LEGACY_HOME_CONFIG}) {
-                Rule iconSize = method(key, config, "getIconSize", "I");
-                if (has(apkPaths, Arrays.asList(iconSize),
-                        Arrays.asList(field(config, "mCellWidth", "I")))) return Match.COMPATIBLE;
+            for (HomeGrid grid : HomeGrid.values()) {
+                Rule iconSize = method(key, grid.owner, "getIconSize", "I");
+                if (has(apkPaths, Collections.singletonList(iconSize),
+                        Collections.singletonList(field(grid.owner, grid.cell, "I")))) return Match.COMPATIBLE;
             }
         } else if (Appearance.GESTURE.equals(key)) {
             String bottom = MIUI_DECORATION + "MiuiDecorationBottomView";

@@ -21,7 +21,21 @@ public final class DexEntrancesCheck {
   scan=DexEntrances.inspect(new String[]{args[0],corrupt.toString()},rules);require(!scan.complete&&scan.found.contains(DexEntrances.signature(present)),"partial read lost known match or asserted complete");
   System.out.println("DEX entrance scan: declared methods only, exact parameters/returns, constructors, corrupt/missing and partial inputs passed");
 
+  require(AppearanceSupport.match(Appearance.ICONS,36,450001181L,"",args[0],null,true)==AppearanceSupport.Match.COMPATIBLE,
+      "tablet launcher grid with getIconSize and cellSize must match in compatibility mode");
+  require(AppearanceSupport.match(Appearance.ICONS,36,450001181L,"",args[0],null,false)==AppearanceSupport.Match.NONE
+      &&AppearanceSupport.match(Appearance.ICONS,36,450001181L,"",args[2],null,true)==AppearanceSupport.Match.NONE,
+      "tablet version alone must not enable launcher scaling");
+
   AppearanceSupport.StatusMatch status=AppearanceSupport.matchStatus(37,1,"",args[0],null,true);
+  require(!AppearanceSupport.showEntry(AppearanceSupport.Match.NONE,false)
+      &&!AppearanceSupport.showEntry(AppearanceSupport.Match.COMPATIBLE,true)
+      &&AppearanceSupport.showEntry(AppearanceSupport.Match.COMPATIBLE,false)
+      &&AppearanceSupport.showEntry(AppearanceSupport.Match.EXACT,false),
+      "hide absent and unmatched entries while preserving compatible entries");
+  require(!status.supportsAny(Appearance.Value.START_MARGIN,Appearance.Value.ICON_GAP)
+      &&status.supportsAny(Appearance.Value.BATTERY,Appearance.Value.NOTIFICATIONS)
+      &&!status.supports(Appearance.Value.NETWORK_ORDER),"partial profile must not leave empty sections");
   require(status.match==AppearanceSupport.Match.COMPATIBLE
       &&status.parts.equals(EnumSet.of(AppearanceSupport.StatusPart.NOTIFICATION_LIMIT)),
       "notification limit must match without a battery or phone-bar inflation callback");

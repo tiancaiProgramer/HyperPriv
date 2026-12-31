@@ -4,6 +4,8 @@
 
 MIX Fold 3 指定 OS4 桌面新增图标 120% 实验选项和重启自动恢复。改进最近任务内存提示和唤醒后的时钟秒显，新增精简网速单位。
 
+Y700 / HyperOS 3 安装器与外观适配测试版为 **0.4.9-y700-test180 / versionCode 180**，[预发布页](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-y700-test180)。正式版用户可继续使用 0.4.9-r6。
+
 ## 问题反馈
 
 在「关于 → 问题反馈」中选择类型，或直接使用 [Bug 反馈](https://github.com/tiancaiProgramer/HyperPriv/issues/new?template=01-bug.yml)、[兼容性反馈](https://github.com/tiancaiProgramer/HyperPriv/issues/new?template=02-compatibility.yml)、[功能建议](https://github.com/tiancaiProgramer/HyperPriv/issues/new?template=03-feature.yml)。提交前可先[搜索已有问题](https://github.com/tiancaiProgramer/HyperPriv/issues)。反馈内容公开，请遮挡个人信息。
@@ -11,6 +13,8 @@ MIX Fold 3 指定 OS4 桌面新增图标 120% 实验选项和重启自动恢复�
 ## 版本记录
 
 小更新保留基础版本号，递增修订号（如 `0.4.9-r3 → 0.4.9-r4`）。大更新提升基础版本号（如 `0.4.9 → 0.4.10`）。
+
+0.4.9-y700-test180 / versionCode 180（测试版）。Y700 安装器设置与原生认证入口，54502 广告偏好交由 NoAdMi 管理，新增「隐藏安装安全扫描与安全提醒」；包含平板外观、小窗与实体按键修复。见 [发布说明](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-y700-test180)。
 
 0.4.7 / versionCode 90。状态栏、控制中心和充电标记的更新与实测范围见 [v0.4.7 发布说明](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.7)。
 

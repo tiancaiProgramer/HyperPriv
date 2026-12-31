@@ -282,7 +282,8 @@ final class SignalGlyph extends Drawable {
         float baseSpan = width * CAPSULE_BASE_SPAN_PER_WIDTH;
         float span = baseSpan * 1.045f;
         float radius = width * CAPSULE_RADIUS_PER_WIDTH;
-        float arcEnd = span * .43f;
+        // With no mobile indicators, join the two arcs where the SIM dots would be.
+        float arcEnd = !airplaneMode && first < 0 && second < 0 ? 0f : span * .43f;
         float top = y - radius, bottom = y + radius;
         int batteryColor = capsuleBatteryColor();
         paint.setStyle(Paint.Style.STROKE);

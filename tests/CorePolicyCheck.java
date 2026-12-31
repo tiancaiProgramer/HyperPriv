@@ -4,9 +4,28 @@ public final class CorePolicyCheck {
     private static StackTraceElement frame(String cls,String method){return new StackTraceElement(cls,method,"Test.java",1);}
     private static void require(boolean value,String message){if(!value)throw new AssertionError(message);}
     public static void main(String[] args){
+        require(!Appearance.aboveChargeFloor("piano",true,2_000_000,5_000_000)
+                &&!Appearance.aboveChargeFloor("piano",true,3_000_000,5_000_000)
+                &&Appearance.aboveChargeFloor("piano",true,2_000_000,9_000_000)
+                &&Appearance.aboveChargeFloor("piano",false,2_000_000,5_000_000)
+                &&Appearance.aboveChargeFloor("dada",true,2_000_000,5_000_000)
+                &&!Appearance.aboveChargeFloor("babylon",true,1_500_000,5_000_000),
+                "piano wired power must exceed 15 W without changing phone or wireless thresholds");
         require(Appearance.homeScaleLimit(64,92)==128&&Appearance.homeScaleLimit(64,150)==150
                 &&Appearance.homeScaleLimit(64,52)==100&&Appearance.homeScaleLimit(0,100)==100,
                 "launcher menu cap must follow the grid used by the icon hook");
+        require(Appearance.tabletHomeScaleLimit(168,364,236)==107
+                &&Appearance.tabletHomeScaleLimit(168,364,0)==150
+                &&Appearance.tabletHomeScaleLimit(168,364,150)==100
+                &&Appearance.tabletHomeScaleLimit(168,190,300)==101
+                &&Appearance.tabletHomeScaleLimit(168,364,420)==150,
+                "tablet icons must fit both the desktop grid and the dock without shrinking stock icons");
+        require(Appearance.sideBySideCaption(6,0,0,1508,1904,3040,1904)
+                &&Appearance.sideBySideCaption(6,1532,0,3040,1904,3040,1904)
+                &&!Appearance.sideBySideCaption(6,0,0,1904,1508,1904,3040)
+                &&!Appearance.sideBySideCaption(6,10,20,1508,1900,3040,1904)
+                &&!Appearance.sideBySideCaption(5,0,0,1508,1904,3040,1904),
+                "move only full-height split pane handles, never freeform or upper panes");
         require(Appearance.pillTop(187,5,200,-10,2)==195
                 &&Appearance.pillTop(187,5,200,10,2)==179
                 &&Appearance.pillTop(170,5,200,Appearance.Value.PILL_Y.min,1)==195
@@ -60,7 +79,7 @@ public final class CorePolicyCheck {
         require(!CorePolicy.splitVerification(new StackTraceElement[]{frame("android.content.pm.SigningInfo","signersMatchExactly"),split}),"public signing queries must stay original");
         java.util.Set<String> keys=new java.util.HashSet<>();
         for(String key:Options.KEYS)require(keys.add(key),"duplicate preference "+key);
-        require(keys.size()==65+Appearance.KEYS.length,"preference migration count");
+        require(keys.size()==66+Appearance.KEYS.length,"preference migration count");
         for(String key:Appearance.KEYS)require(keys.contains(key)&&!Options.defaultValue(key),"new appearance option defaults off");
         java.util.Set<String> allPreferences=new java.util.HashSet<>(keys);
         for(Appearance.Value value:Appearance.Value.ALL)require(allPreferences.add(value.key),"duplicate appearance parameter "+value.key);

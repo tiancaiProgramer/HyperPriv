@@ -67,7 +67,33 @@ public final class CompatibilityHooksCheck {
         require(logs.isEmpty(),"unrelated MenuItem was treated as Menu: "+logs);
         System.out.println("Menu callback: back and unrelated items retain original handler without invalid Menu cast");
     }
+    private static void installerAds()throws Throwable{
+        HookEntry entry=new HookEntry();
+        entry.attachFramework(api(),()->{});
+        field(entry,"prefs",preferences());
+        Method enabled=HookEntry.class.getDeclaredMethod("enabled",String.class);
+        enabled.setAccessible(true);
+        prefs.put("master",true);
+        prefs.put("ads",true);
+        prefs.put("completed_tip",true);
+        try {
+            for(boolean eu:new boolean[]{false,true}) {
+                RuntimeProfile.apply(new RomPolicy.State(eu,false,
+                        Collections.singletonMap(InstallerUi.PACKAGE,InstallerUi.HASH),Collections.emptySet()));
+                for(String key:new String[]{"ads","completed_tip"}) {
+                    require(RuntimeProfile.state().hidden(key),"migrated switch visible");
+                    require(Boolean.FALSE.equals(enabled.invoke(entry,key)),"legacy preference active: "+key);
+                }
+                require(!RuntimeProfile.state().hidden("safe_hints"),"unrelated option hidden");
+            }
+            RuntimeProfile.apply(RomPolicy.normal());
+            for(String key:new String[]{"ads","completed_tip"})
+                require(Boolean.TRUE.equals(enabled.invoke(entry,key)),"legacy preference disabled: "+key);
+        } finally { RuntimeProfile.apply(RomPolicy.normal()); prefs.clear(); }
+        System.out.println("Installer 54502: migrated toggles absent and stale preferences inert");
+    }
     public static void main(String[] args)throws Throwable{
+        installerAds();
         HookEntry entry=new HookEntry();field(entry,"prefs",preferences());
         Method enabled=HookEntry.class.getDeclaredMethod("enabled",String.class);enabled.setAccessible(true);
         prefs.clear();require(Boolean.FALSE.equals(enabled.invoke(entry,"systemhelper_report")),"new feature active with missing preference");

@@ -107,6 +107,49 @@ public final class KeyActionsCheck {
         require(event(engine,KeyEvent.ACTION_UP,25,0,0),"configured key up was not captured");
     }
 
+    private static void timedTap(Object target, long start, long duration, int device) throws Exception {
+        for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+            long now = action == KeyEvent.ACTION_DOWN ? start : start + duration;
+            KeyEvent e = new KeyEvent(start, now, action, 25, 0, 0, device, 0, 0);
+            require((Boolean)handle.invoke(target, context, e), "timed tap leaked");
+        }
+    }
+
+    private static void debounceCheck(JSONObject none) throws Exception {
+        // Y700 volume-down traces in milliseconds, including an extra contact after release.
+        int[][] traces = {{0,22,183,22,230,12,473,3}, {0,128,224,87,410,86,498,1},
+                {0,91,97,2,223,89,441,73}, {0,4,31,66,258,70,489,122},
+                {0,70,180,4,211,70,390,80}, {0,70,180,70,380,4,411,65}};
+        for (int[] trace : traces) {
+            CapturedInput capture = new CapturedInput();
+            Object target = engine(capture, "triple", none);
+            for (int i=0; i<trace.length; i+=2) timedTap(target,clock+trace[i],trace[i+1],2);
+            if ((Integer)get(target,"volumeCode")!=-1) runTimer(target,"multiTask");
+            require((Integer)get(target,"volumeCode")==-1 && capture.events.isEmpty(),
+                    "bounce triggered a trailing single or replay");
+        }
+        for (int[] next : new int[][]{{30,15,2,1},{31,5,2,2},{4,16,2,2},{4,5,3,2}}) {
+            CapturedInput capture = new CapturedInput();
+            Object target = engine(capture, "triple", none);
+            timedTap(target,clock,80,2);
+            timedTap(target,clock+80+next[0],next[1],next[2]);
+            require((Integer)get(target,"taps")==next[3], "gap, duration, or device mismatch");
+            runTimer(target,"multiTask");
+            require(capture.events.size()==next[3]*2,"partial events replayed");
+        }
+        for (int[] next : new int[][]{{15,30,2,1},{16,30,2,2},{4,31,2,2},{4,5,3,2}}) {
+            CapturedInput capture = new CapturedInput();
+            Object target = engine(capture, "triple", none);
+            timedTap(target,clock,next[0],2);
+            timedTap(target,clock+next[0]+next[1],80,next[2]);
+            require((Integer)get(target,"taps")==next[3], "leading pulse boundary or device mismatch");
+            runTimer(target,"multiTask");
+            require(capture.events.size()==next[3]*2 && capture.events.get(capture.events.size()-2)
+                    .getEventTime()==clock+next[0]+next[1], "lost real press on replay");
+        }
+        System.out.println("PASS Y700 leading and trailing contacts, debounce boundaries, device isolation and replay");
+    }
+
     private static void runTimer(Object engine,String name) throws Exception {
         Runnable timer=(Runnable)get(engine,name);
         require(timer!=null,"timer missing "+name);
@@ -265,6 +308,7 @@ public final class KeyActionsCheck {
         tap(engine);
         require(input.events.size()==2,"failed action did not restore original input");
 
+        debounceCheck(none);
         nativeCallbackCheck();
         System.out.println("PASS native input callback route and live gate; key mappings, device DEX profile, single/double/triple/long, original replay,"
                 +" master/feature off, mid-gesture disable, both chord orders, cancellation and replay isolation");

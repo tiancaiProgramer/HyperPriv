@@ -22,6 +22,9 @@ final class RomPolicy {
         }
         boolean known(String pkg,long version){String expected=EuBuild.expectedHash(pkg,version);return expected!=null&&expected.equals(hashes.get(pkg));}
         String reason(String key){
+            // The APK digest identifies the reviewed 54502 build in both UI and target processes.
+            // This also blocks stale saved flags in shared callbacks for other feature groups.
+            if(InstallerUi.migrated(key)&&InstallerUi.HASH.equals(hashes.get(InstallerUi.PACKAGE)))return "已迁移至 NoAdMi";
             if(unavailable.containsKey(key))return unavailable.get(key);
             if(missing.contains(target(key)))return "未安装对应组件";
             if(key.equals("guard_environment")&&!guardImplemented())return "当前版本没有已适配的安全守护 Root 业务入口";

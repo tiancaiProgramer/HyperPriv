@@ -37,7 +37,7 @@ final class UiCatalog {
     static final Group[] GROUPS={
         new Group("install","安装与授权","安装器、权限与 USB、核心签名、应用管理。",
             new Section("installer","安装器","广告推荐、安装检测与安装限制。",
-                "ads","completed_tip","upload","cloud","scan","guards","rate"),
+                "ads","completed_tip","upload","cloud","scan","safe_hints","guards","rate"),
             new Section("permissions","权限与 USB","授权等待、授权保留、USB 与权限入口。",
                 "permission_timer","permission_direct","accessibility_keep","autostart_keep","usb_timer","usb_local","usb_intercept","overlay_direct","accessibility_direct","framework_unknown_sources"),
             new Section("core","核心签名",null,Options.CORE_KEYS),
@@ -63,7 +63,7 @@ final class UiCatalog {
         ExtraFeatures.Feature extra=ExtraFeatures.get(key);if(extra!=null)return extra.pkg;
         switch(key){
             case "key_actions":return "android";
-            case "ads":case "completed_tip":case "upload":case "cloud":case "scan":case "guards":case "rate":return "com.miui.packageinstaller";
+            case "ads":case "completed_tip":case "upload":case "cloud":case "scan":case "safe_hints":case "guards":case "rate":return "com.miui.packageinstaller";
             case "permission_timer":case "usb_timer":case "risk_notice":return "com.miui.securitycenter";
             case "usb_local":case "never_sleep":return "com.android.settings";
             case "app_list":return "com.miui.guardprovider";
@@ -95,6 +95,7 @@ final class UiCatalog {
             case "upload":return "阻止安装资料与 APK 片段上传";
             case "cloud":return "关闭安装器云端检测";
             case "scan":return "跳过安装时病毒扫描";
+            case "safe_hints":return "隐藏安装安全扫描与安全提醒";
             case "guards":return "解除安装器纯净模式与风险拦截";
             case "rate":return "解除安装频次限制";
             case "permission_timer":return "移除无障碍与未知来源授权读秒";
@@ -124,6 +125,7 @@ final class UiCatalog {
             case "core_resources":return "允许压缩或未对齐的 APK 资源表。";
             case "usb_local":return "需设置与安全中心作用域；无账号 / 无 SIM / 离线开启仍待场景实测。";
             case "scan":return "跳过病毒扫描并隐藏扫描加载页；仍保留安装解析和来源授权。";
+            case "safe_hints":return "跳过本机安装器的病毒扫描与扫描加载页，并隐藏「该应用未经小米安全审核」安全提醒；保留安装解析、来源授权和账号验证。";
             case "guards":return "关闭已识别的纯净模式、备案、风险和账号校验分支。";
             case "power_cloud":case "joyose_cloud":return "已经应用或缓存的云控不保证全部回退。";
             case "battery_report":return "同时需要安全中心和电量与性能作用域。";
@@ -137,7 +139,7 @@ final class UiCatalog {
             case "com.mobiletools.systemhelper":return "CN 3.0.1-20250311 / 3.0.1-20260313；EU 4.0.0-20260610；34版支持相同 DEX 变体";
             case "android":return "Android 16 · OS3.0.304.0.WMVCNXM 的已适配构建";
             case "com.lbe.security.miui":return "1.9.2";
-            case "com.miui.packageinstaller":return "5.3.6.0.1 / 5.5.5.0.0";
+            case "com.miui.packageinstaller":return "5.3.6.0.1 / 5.4.5.0.2 / 5.5.5.0.0";
             case "com.miui.securitycenter":return "12.6.8 / 12.7.5 / 12.8.3";
             case "com.miui.guardprovider":return "2.5.6-20251106.0 / 3.0.7-20260708.0";
             case "com.android.settings":return "16 · 仅已适配的安装包构建";

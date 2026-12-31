@@ -120,16 +120,26 @@ public final class HookEntry extends XposedModule {
             }
             experimental=hashMismatch||helper==null&&Compatibility.profileVersion(Profiles.ALL,pkg,version,compatibility)!=version;
             int count=0,skipped=0;
+            Map<String,int[]> registrations=new LinkedHashMap<>();
             for(Rule r:RuntimeProfile.select(Profiles.ALL,pkg,version,compatibility)){
-                try{installRule(r);count++;}catch(Throwable e){skipped++;report("skip "+r.id()+": "+e.getClass().getSimpleName());}
+                int[] totals=registrations.computeIfAbsent(r.group,k->new int[2]);
+                totals[1]++;
+                try{installRule(r);count++;totals[0]++;}catch(Throwable e){skipped++;report("skip "+r.id()+": "+e.getClass().getSimpleName());}
             }
             new ExtraHooks(this,loader,prefs).install(pkg,version,hashMismatch);
-            if(experimental&&count>0)report("experimental compatibility "+pkg+" version="+version+"; definitions matched, behavior unverified");
+            if(experimental||skipped>0||InstallerUi.PACKAGE.equals(pkg)){
+                StringBuilder summary=new StringBuilder("registered ").append(pkg);
+                registrations.forEach((group,n)->summary.append(' ').append(group).append('=').append(n[0]).append('/').append(n[1]));
+                report(summary.toString());
+            }
             report("ready "+pkg+" version="+version+" installed="+count+" skipped="+skipped);
         }catch(Throwable e){report("setup failed: "+e.getClass().getSimpleName());}
     }
     private boolean enabled(String key){
-        try{return RuntimeProfile.allowed(key)&&prefs!=null&&(!experimental||prefs.getBoolean(Compatibility.KEY,Options.defaultValue(Compatibility.KEY)))&&prefs.getBoolean("master",true)&&prefs.getBoolean(key,RuntimeProfile.defaultValue(key));}
+        return enabled(key,experimental);
+    }
+    private boolean enabled(String key,boolean trial){
+        try{return RuntimeProfile.allowed(key)&&prefs!=null&&(!trial||prefs.getBoolean(Compatibility.KEY,Options.defaultValue(Compatibility.KEY)))&&prefs.getBoolean("master",true)&&prefs.getBoolean(key,RuntimeProfile.defaultValue(key));}
         catch(Throwable e){return false;}
     }
     private void hit(Rule r){if(hits.add(r.id()))report("hit "+r.group+" "+r.id());}
@@ -146,8 +156,9 @@ public final class HookEntry extends XposedModule {
         if(r.method.equals("<init>"))executable=c.getDeclaredConstructor(p);
         else {Method m=c.getDeclaredMethod(r.method,p);if(m.getReturnType()!=type(r.returns))throw new NoSuchMethodException("return type");executable=m;}
         executable.setAccessible(true);
+        boolean exactUi=InstallerUi.exact(r);
         hook(executable).intercept(chain->{
-            if(!enabled(r.group))return chain.proceed();
+            if(!enabled(r.group,experimental&&!exactUi))return chain.proceed();
             if(r.action.equals("sanitize_return")){
                 Object result=chain.proceed();sanitize(result);hit(r);return result;
             }

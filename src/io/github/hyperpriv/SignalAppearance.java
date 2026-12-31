@@ -53,7 +53,6 @@ final class SignalAppearance {
     private static final String[] MOBILE_TYPE_IDS = {"mobile_type", "mobile_type_single", "mobile_special_5G"};
     private static final String[] WIFI_ACTIVITY_IDS = {"wifi_activity", "wifi_in", "wifi_out"};
     private static final String WIFI = "com.android.systemui.statusbar.pipeline.wifi.ui.view.ModernStatusBarWifiView";
-    private static final long FAST_CHARGE_FLOOR_PICOWATTS = 7_500_000_000_000L;
     private final AppearanceHooks hooks;
     private final SystemBarAppearance bar;
     private final WeakHashMap<ViewGroup, Icons> groups = new WeakHashMap<>();
@@ -510,7 +509,8 @@ final class SignalAppearance {
     static boolean allowsFastCharge(int source, int microamps, int microvolts) {
         // Some Xiaomi wireless receivers report zero limits even after SystemUI confirms fast charging.
         if (microamps <= 0 || microvolts <= 0) return source == BatteryManager.BATTERY_PLUGGED_WIRELESS;
-        return (long) microamps * microvolts > FAST_CHARGE_FLOOR_PICOWATTS;
+        boolean wired = (source & (BatteryManager.BATTERY_PLUGGED_AC | BatteryManager.BATTERY_PLUGGED_USB)) != 0;
+        return Appearance.aboveChargeFloor(Build.DEVICE, wired, microamps, microvolts);
     }
 
     private View batteryMeter(View iconGroup) {

@@ -209,6 +209,9 @@ final class AppearanceHooks {
             Executable refresh = method(owner, "refreshMemoryInfo", "V");
             Field first = field(owner, "mTxtMemoryInfo1", android.widget.TextView.class);
             Field second = field(owner, "mTxtMemoryInfo2", android.widget.TextView.class);
+            boolean tabletLayout = "com.miui.home.recents.views.RecentsDecorations".equals(owner)
+                    && android.content.res.Resources.getSystem().getConfiguration().smallestScreenWidthDp >= 600;
+            Field separator = tabletLayout ? optionalField(owner, "mSeparatorForMemoryInfo", View.class) : null;
             Runnable hit = firstHit("recents_memory");
             hook(refresh, chain -> {
                 if (!active() || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return chain.proceed();
@@ -232,51 +235,93 @@ final class AppearanceHooks {
                     if (right.trim().isEmpty() && !left.contains(capacity)) right = capacity;
                     free.setText(left);
                     total.setText(right);
+                    // The launcher's async completion would normally undo hideTxtMemoryInfoView().
+                    // We replace that callback, so reveal the children only after writing valid values.
+                    if (separator != null) {
+                        View divider = (View) separator.get(chain.getThisObject());
+                        free.setVisibility(View.VISIBLE);
+                        total.setVisibility(View.VISIBLE);
+                        if (divider != null) divider.setVisibility(View.VISIBLE);
+                    }
                 } catch (RuntimeException error) {
                     return chain.proceed();
                 }
                 hit.run();
                 return null;
             });
+            if (tabletLayout)
+                register("recents_tablet_visibility", () -> installTabletMemoryVisibility(owner));
+        });
+    }
+
+    private void installTabletMemoryVisibility(String owner) throws Exception {
+        // Pad launchers ignore the native memory preference. Let setupVisible keep
+        // its own split-screen checks, without changing the saved system setting.
+        Method isPad = (Method) method("com.miui.home.launcher.common.Utilities", "isPadDevice", "Z");
+        isPad.setAccessible(true);
+        if (!Boolean.TRUE.equals(isPad.invoke(null))) return;
+        Field show = field(owner, "mIsShowMemInfo", boolean.class);
+        Executable setup = method(owner, "setupVisible", "V");
+        Runnable hit = firstHit("recents_tablet_visibility");
+        hook(setup, chain -> {
+            Object decorations = chain.getThisObject();
+            if (!active() || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
+                    || show.getBoolean(decorations)) return chain.proceed();
+            show.setBoolean(decorations, true);
+            try {
+                hit.run();
+                return chain.proceed();
+            } finally {
+                show.setBoolean(decorations, false);
+            }
         });
     }
 
     private void installHome() {
         register("home_icons", () -> {
-            String owner = AppearanceSupport.HOME_CONFIG;
-            Executable iconSize;
-            try { iconSize = method(owner, "getIconSize", "I"); }
-            catch (ReflectiveOperationException error) {
-                owner = AppearanceSupport.LEGACY_HOME_CONFIG;
-                iconSize = method(owner, "getIconSize", "I");
+            for (AppearanceSupport.HomeGrid grid : AppearanceSupport.HomeGrid.values()) {
+                Executable iconSize;
+                Field cellWidth;
+                try {
+                    iconSize = method(grid.owner, "getIconSize", "I");
+                    cellWidth = field(grid.owner, grid.cell, int.class);
+                } catch (ReflectiveOperationException missing) { continue; }
+                Field dockHeight = grid == AppearanceSupport.HomeGrid.TABLET
+                        ? optionalField(grid.owner, "dockBarHeight", int.class) : null;
+                installHomeScale(iconSize, cellWidth, dockHeight);
+                return;
             }
-            Field cellWidth = field(owner, "mCellWidth", int.class);
-            Runnable hit = firstHit("home_icons");
-            Map<Long, String> screens = new ConcurrentHashMap<>();
-            Map<String, Integer> measuredLimits = new ConcurrentHashMap<>();
-            java.util.concurrent.Executor reports = Executors.newSingleThreadExecutor();
-            hook(iconSize, chain -> {
-                int original = (Integer) chain.proceed();
-                if (!active() || original <= 0) return original;
-                int cell = cellWidth.getInt(chain.getThisObject());
-                if (cell <= 0) return original;
-                int cap = Appearance.homeScaleLimit(original, cell);
-                Configuration configuration = context.getResources().getConfiguration();
-                long profile = ((long) configuration.densityDpi << 32)
-                        | ((long) configuration.screenWidthDp << 16) | configuration.screenHeightDp;
-                String screen = screens.computeIfAbsent(profile, ignored -> HomeScaleProvider.profile(context));
-                Integer earlier = screen == null ? null : measuredLimits.get(screen);
-                if (screen != null && (earlier == null || cap < earlier)) {
-                    measuredLimits.merge(screen, cap, Math::min);
-                    reports.execute(() -> {
-                        if (!Integer.valueOf(cap).equals(measuredLimits.get(screen))) return;
-                        try { HomeScaleProvider.report(context, screen, cap); }
-                        catch (RuntimeException error) { log("home grid report unavailable " + error.getClass().getSimpleName()); }
-                    });
-                }
-                hit.run();
-                return Math.max(1, Math.round(original * Math.min(value(HOME_SCALE), cap) / 100f));
-            });
+            throw new NoSuchMethodException("No compatible launcher grid");
+        });
+    }
+
+    private void installHomeScale(Executable iconSize, Field cellWidth, Field dockHeight) {
+        Runnable hit = firstHit("home_icons");
+        Map<Long, String> screens = new ConcurrentHashMap<>();
+        Map<String, Integer> measuredLimits = new ConcurrentHashMap<>();
+        java.util.concurrent.Executor reports = Executors.newSingleThreadExecutor();
+        hook(iconSize, chain -> {
+            int original = (Integer) chain.proceed();
+            if (!active() || original <= 0) return original;
+            int cell = cellWidth.getInt(chain.getThisObject());
+            if (cell <= 0) return original;
+            int cap = dockHeight == null ? Appearance.homeScaleLimit(original, cell)
+                    : Appearance.tabletHomeScaleLimit(original, cell, dockHeight.getInt(chain.getThisObject()));
+            Configuration configuration = context.getResources().getConfiguration();
+            long profile = ((long) configuration.densityDpi << 32)
+                    | ((long) configuration.screenWidthDp << 16) | configuration.screenHeightDp;
+            String screen = screens.computeIfAbsent(profile, ignored -> HomeScaleProvider.profile(context));
+            Integer earlier = screen == null ? null : measuredLimits.get(screen);
+            if (screen != null && (earlier == null || cap < earlier)) {
+                measuredLimits.merge(screen, cap, Math::min);
+                reports.execute(() -> {
+                    if (!Integer.valueOf(cap).equals(measuredLimits.get(screen))) return;
+                    try { HomeScaleProvider.report(context, screen, cap); }
+                    catch (RuntimeException error) { log("home grid report unavailable " + error.getClass().getSimpleName()); }
+                });
+            }
+            hit.run();
+            return Math.max(1, Math.round(original * Math.min(value(HOME_SCALE), cap) / 100f));
         });
     }
 
@@ -504,6 +549,20 @@ final class AppearanceHooks {
         });
     }
 
+    @SuppressWarnings("deprecation")
+    private boolean movableCaption(int mode, Rect bounds) {
+        if (mode == 1) return true;
+        if (mode != 6 || bounds == null) return false;
+        // Only full-height split panes own a bottom handle on each side.
+        // An upper pane, freeform window or transient resize must not be moved.
+        android.hardware.display.DisplayManager displays = context.getSystemService(android.hardware.display.DisplayManager.class);
+        android.view.Display display = displays == null ? null : displays.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        if (display == null) return false;
+        android.graphics.Point size = new android.graphics.Point();
+        display.getRealSize(size);
+        return Appearance.sideBySideCaption(mode, bounds.left, bounds.top, bounds.right, bounds.bottom, size.x, size.y);
+    }
+
     private void installTaskPillOffset(String prefix) throws Exception {
         String decor = prefix + "MiuiDecorationBottom";
         String resultClass = prefix + "MiuiDecorationBase$RelayoutResult";
@@ -568,7 +627,7 @@ final class AppearanceHooks {
                 Object owner = caption.owner.get();
                 if (owner == null || captions.get(owner) != caption || !caption.layer.isValid()) return;
                 try {
-                    if (surface.get(owner) != caption.layer || mode.getInt(owner) != 1
+                    if (surface.get(owner) != caption.layer || !movableCaption(mode.getInt(owner), caption.bounds)
                             || !caption.bounds.equals(taskBounds.get(owner))) return;
                     try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
                         caption.position(transaction);
@@ -585,13 +644,14 @@ final class AppearanceHooks {
         hook(layout, chain -> {
             Object result = chain.proceed();
             Object decoration = chain.getThisObject(), layoutResult = chain.getArg(0);
-            if (mode.getInt(decoration) != 1 || root.get(layoutResult) == null) return result;
+            Rect bounds = (Rect) taskBounds.get(decoration);
+            if (!movableCaption(mode.getInt(decoration), bounds) || root.get(layoutResult) == null) return result;
             Object host = viewHost.get(decoration);
             float surfaceScale = scale.getFloat(decoration);
             if (host == null || !(surfaceScale > 0) || !Float.isFinite(surfaceScale)) return result;
             float height = ((Float) surfaceHeight.invoke(host)).intValue() / surfaceScale;
             Caption caption = tracking.remember(decoration,
-                    (SurfaceControl) surface.get(decoration), (Rect) taskBounds.get(decoration),
+                    (SurfaceControl) surface.get(decoration), bounds,
                     x.getInt(layoutResult), y.getInt(layoutResult), height, (Context) viewContext.get(decoration));
             if (caption != null && active() && custom(PILL_Y)) {
                 caption.position((SurfaceControl.Transaction) chain.getArg(1));
@@ -616,11 +676,12 @@ final class AppearanceHooks {
                 Object result = chain.proceed();
                 float requestedScale = (Float) chain.getArg(2);
                 float surfaceScale = (Float) chain.getArg(3);
-                if (mode.getInt(decoration) != 1 || Math.abs(previousScale - requestedScale) < 1e-6f
+                if (Math.abs(previousScale - requestedScale) < 1e-6f
                         || !(surfaceScale > 0) || !Float.isFinite(surfaceScale)) return result;
                 Object host = viewHost.get(decoration), layoutResult = currentLayout.get(decoration);
                 Rect bounds = (Rect) chain.getArg(1);
-                if (host == null || layoutResult == null || root.get(layoutResult) == null || bounds == null) return result;
+                if (host == null || layoutResult == null || root.get(layoutResult) == null || bounds == null
+                        || !movableCaption(mode.getInt(decoration), bounds)) return result;
                 float rawHeight = (Float) surfaceHeight.invoke(host);
                 float originalX = (bounds.width() - (Float) surfaceWidth.invoke(host)) / 2;
                 float originalY = bounds.height() - ((Integer) captionHeight.invoke(decoration) + rawHeight / surfaceScale) / 2;

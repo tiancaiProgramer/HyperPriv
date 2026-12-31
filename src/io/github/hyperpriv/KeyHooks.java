@@ -22,6 +22,8 @@ final class KeyHooks {
     private static final String TAG = "HyperPriv";
     private static final long MULTI_MS = 300;
     private static final long LONG_MS = 600;
+    private static final long BOUNCE_GAP_MS = 30;
+    private static final long BOUNCE_PRESS_MS = 15;
     private final XposedInterface api;
     private final SharedPreferences prefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener preferenceListener;
@@ -41,6 +43,12 @@ final class KeyHooks {
     private final List<KeyEvent> buffered = new ArrayList<>();
     private final Set<Integer> replayUntilUp = new HashSet<>();
     private final Set<Integer> physicalDown = new HashSet<>();
+    // Keep the last real release across finishVolume(): a bounce following the
+    // last tap must not start a new single-click action.
+    private long lastRelease = -1;
+    private int lastReleaseCode = -1;
+    private int lastReleaseDevice;
+    private String lastReleaseState;
     private int volumeCode = -1;
     private String volumeState;
     private KeyBindings volumeBindings;
@@ -130,7 +138,10 @@ final class KeyHooks {
             boolean bypass;
             synchronized (this) {
                 bypass = !enabled() && volumeCode == -1 && replayUntilUp.isEmpty();
-                if (bypass) physicalDown.clear();
+                if (bypass) {
+                    physicalDown.clear();
+                    lastReleaseCode = -1;
+                }
             }
             // The system policy can cross threads. Never retain our gesture lock across it.
             if (bypass) return chain.proceed();
@@ -214,6 +225,7 @@ final class KeyHooks {
             if (up) powerLastUp = event.getEventTime();
         }
         if (!ready || replay || (!down && !up)) return false;
+        if (down && code != lastReleaseCode) lastReleaseCode = -1;
         boolean anotherHeld = !physicalDown.isEmpty() && !physicalDown.contains(code);
         if (down) physicalDown.add(code);
         if (up) physicalDown.remove(code);
@@ -234,6 +246,20 @@ final class KeyHooks {
         }
         if (code != 24 && code != 25) return false;
         if (volumeCode != -1 && code != volumeCode) return false;
+        if (volumeCode == code && down && !pressed && !event.isCanceled()
+                && event.getRepeatCount() == 0 && taps > 0 && shortContact()) {
+            long gap = event.getEventTime() - lastRelease;
+            if (gap >= 0 && gap <= BOUNCE_GAP_MS && lastReleaseDevice == event.getDeviceId()
+                    && volumeState.equals(KeyBindings.state(context)) && enabled()) {
+                // A brief contact may precede the real press, even on the first tap.
+                buffered.remove(buffered.size() - 1);
+                buffered.remove(buffered.size() - 1);
+                taps--;
+                lastReleaseCode = -1;
+            } else if (taps >= volumeBindings.maxCount(code, volumeState)) {
+                finishVolume();
+            }
+        }
         if (volumeCode == -1) {
             if (!enabled() || !down || anotherHeld || event.getRepeatCount() != 0) return false;
             String state = KeyBindings.state(context);
@@ -243,7 +269,10 @@ final class KeyHooks {
                 api.log(Log.INFO, TAG, "key context code=" + code + " state=" + state
                         + " configured=" + configured);
             }
-            if (!configured) return false;
+            if (!configured) {
+                lastReleaseCode = -1;
+                return false;
+            }
             volumeCode = code;
             volumeState = state;
             volumeBindings = bindings;
@@ -288,19 +317,57 @@ final class KeyHooks {
             handler.removeCallbacks(longTask == null ? NOOP : longTask);
             pressed = false;
             if (longHandled) { resetVolume(); return true; }
+            if (bounceRelease(event)) {
+                // Drop the extra pair without extending the multi-click deadline.
+                buffered.remove(buffered.size() - 1);
+                if (taps == 0) resetVolume();
+                else handler.postAtTime(multiTask, lastRelease + MULTI_MS);
+                return true;
+            }
             buffered.add(new KeyEvent(event));
             taps++;
-            if (taps >= volumeBindings.maxCount(code, volumeState)) finishVolume();
+            boolean complete = taps >= volumeBindings.maxCount(code, volumeState);
+            if (complete && !shortContact()) finishVolume();
             else {
                 multiTask = () -> {
                     synchronized (KeyHooks.this) {
                         if (volumeCode == code && !pressed) finishVolume();
                     }
                 };
-                handler.postDelayed(multiTask, MULTI_MS);
+                // Only a very short final contact needs a debounce window.
+                handler.postDelayed(multiTask, complete ? BOUNCE_GAP_MS + 1 : MULTI_MS);
             }
         }
         return true;
+    }
+
+    private boolean shortContact() {
+        int n = buffered.size();
+        if (n < 2 || lastReleaseCode != volumeCode || volumeBindings.maxCount(volumeCode, volumeState) < 2)
+            return false;
+        KeyEvent start = buffered.get(n - 2), end = buffered.get(n - 1);
+        long duration = end.getEventTime() - start.getEventTime();
+        return start.getAction() == KeyEvent.ACTION_DOWN && start.getRepeatCount() == 0
+                && end.getAction() == KeyEvent.ACTION_UP && start.getDeviceId() == lastReleaseDevice
+                && end.getDeviceId() == lastReleaseDevice && end.getEventTime() == lastRelease
+                && duration >= 0 && duration <= BOUNCE_PRESS_MS;
+    }
+
+    private boolean bounceRelease(KeyEvent up) {
+        if (buffered.isEmpty() || volumeBindings.maxCount(volumeCode, volumeState) < 2) return false;
+        KeyEvent start = buffered.get(buffered.size() - 1);
+        long gap = start.getEventTime() - lastRelease;
+        long duration = up.getEventTime() - start.getEventTime();
+        if (lastReleaseCode == volumeCode && lastReleaseDevice == up.getDeviceId()
+                && lastReleaseDevice == start.getDeviceId() && volumeState.equals(lastReleaseState)
+                && start.getAction() == KeyEvent.ACTION_DOWN && start.getRepeatCount() == 0
+                && gap >= 0 && gap <= BOUNCE_GAP_MS && duration >= 0 && duration <= BOUNCE_PRESS_MS)
+            return true;
+        lastRelease = up.getEventTime();
+        lastReleaseCode = volumeCode;
+        lastReleaseDevice = up.getDeviceId();
+        lastReleaseState = volumeState;
+        return false;
     }
 
     private static final Runnable NOOP = () -> {};
