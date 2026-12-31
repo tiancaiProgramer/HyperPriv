@@ -12,6 +12,9 @@ final class RuntimeProfile {
     private static Map<String,AppearanceSupport.Match> appearanceMatches=Collections.emptyMap();
     private static AppearanceSupport.StatusMatch statusMatch=AppearanceSupport.StatusMatch.NONE;
     private static boolean navHeightAvailable;
+    static boolean exactInstallerUi(long version){
+        return InstallerUi.matches(version,current.hashes.get(InstallerUi.PACKAGE));
+    }
     static HdmiCompatibility.Match hdmiMatch(){return hdmiMatch;}
     static AppearanceSupport.Match appearanceMatch(String key){
         if(Appearance.STATUS.equals(key))return statusMatch.match;
@@ -65,7 +68,7 @@ final class RuntimeProfile {
             if(pkg.equals(Appearance.SYSTEM_UI))navHeightAvailable=AppearanceSupport.supportsNavHeight(
                     info.applicationInfo.sourceDir,info.applicationInfo.splitSourceDirs);
             if(pkg.equals(HelperCompatibility.PACKAGE))helper=HelperCompatibility.resolve(info.getLongVersionCode(),EuEnvironment.hash(info.applicationInfo.sourceDir),info.applicationInfo.sourceDir,Settings.local(context).getBoolean(Compatibility.KEY,Options.defaultValue(Compatibility.KEY)));
-            if(eu&&(pkg.equals("com.miui.packageinstaller")||pkg.equals("com.miui.securitycenter")||pkg.equals("com.android.settings")||pkg.equals("com.miui.guardprovider")))hashes.put(pkg,EuEnvironment.hash(info.applicationInfo.sourceDir));
+            if(InstallerUi.PACKAGE.equals(pkg)||eu&&(pkg.equals("com.miui.securitycenter")||pkg.equals("com.android.settings")||pkg.equals("com.miui.guardprovider")))hashes.put(pkg,EuEnvironment.hash(info.applicationInfo.sourceDir));
             List<Rule> rules=presenceRules(pkg,info.getLongVersionCode());
             candidates.put(pkg,rules);
             if(!rules.isEmpty()){

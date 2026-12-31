@@ -1,5 +1,7 @@
 # HyperPriv
 
+> **开发分支 · Y700 安装器交接**：从 0.4.9-r6 提取本轮安装器设置与广告归属改动，不是本地 test180 的完整镜像，未更新正式版或附带新 APK。继续开发请看 [分支说明](Y700-HANDOFF.md)。
+
 当前正式版为 **0.4.9-r6 / versionCode 161**。[下载正式版](https://github.com/tiancaiProgramer/HyperPriv/releases/tag/v0.4.9-r6) · [实测范围与升级说明](RELEASE-NOTES.md)
 
 MIX Fold 3 指定 OS4 桌面新增图标 120% 实验选项和重启自动恢复。改进最近任务内存提示和唤醒后的时钟秒显，新增精简网速单位。

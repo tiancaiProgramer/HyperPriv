@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory(prefix='hyperpriv-checks-',dir=build) as direct
     classes=pathlib.Path(directory)/'pure';classes.mkdir()
     names=['Policy','CorePolicy','ExtraPolicy','Options','ExtraFeatures','UiCatalog','ExtraTargets','Rule','Compatibility','CoreTargets','RomPolicy','EuBuild','Profiles','DexEntrances','FeaturePresence','HelperCompatibility','Appearance','AppearanceSupport','CameraCompatibility','HomeIconScale']
     checks=['PolicyCheck','CorePolicyCheck','ExtraPolicyCheck','CompatibilityCheck','RomPolicyCheck','FeaturePresenceCheck','HelperCompatibilityCheck','HomeIconScaleCheck']
+    names.append('InstallerUi')
     sources=[root/'src/io/github/hyperpriv'/(n+'.java') for n in names]+[root/'tests'/(n+'.java') for n in checks]
     run(exe('javac'),'-encoding','UTF-8','-d',classes,*sources)
     for check in checks:run(exe('java'),'-cp',classes,'io.github.hyperpriv.'+check)
@@ -40,6 +41,7 @@ with tempfile.TemporaryDirectory(prefix='hyperpriv-checks-',dir=build) as direct
         runtime=pathlib.Path(directory)/'runtime';runtime.mkdir()
         cp=os.pathsep.join(map(str,deps))
         run(exe('javac'),'-encoding','UTF-8','-source','8','-target','8','-classpath',cp,'-d',runtime,*sorted((root/'src').rglob('*.java')),*sorted((root/'tests/host').glob('*.java')))
+        run(exe('java'),'-cp',os.pathsep.join([str(runtime),cp]),'io.github.hyperpriv.InstallerSettingsCheck')
         run(exe('java'),'-cp',os.pathsep.join([str(runtime),cp]),'io.github.hyperpriv.CompatibilityHooksCheck')
         run(exe('java'),'-cp',os.pathsep.join([str(runtime),cp]),'io.github.hyperpriv.PreferenceCleanupCheck')
         run(exe('java'),'-cp',os.pathsep.join([str(runtime),cp]),'io.github.hyperpriv.UnifiedHooksCheck')

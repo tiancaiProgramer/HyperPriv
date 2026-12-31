@@ -38,6 +38,8 @@ public final class MainActivity extends Activity {
     private boolean updating;
     private String[] pendingKeyShortcut;
     private static final int KEY_SHORTCUT_REQUEST=704;
+    private InstallerSettings.Visit pendingVisit,returningVisit;
+    private String verifyReport,guardReport;
     private long lastSaveNotice=-3000;
     private int restoredScroll;
     private final Runnable settingsChanged=()->runOnUiThread(this::refresh);
@@ -47,13 +49,29 @@ public final class MainActivity extends Activity {
         ui=getSharedPreferences("hyperpriv_ui",MODE_PRIVATE);
         restoredScroll=state==null?0:state.getInt("scroll_y",0);
         pendingKeyShortcut=state==null?null:state.getStringArray("pending_key_shortcut");
+        if(state!=null){
+            pendingVisit=(InstallerSettings.Visit)state.getSerializable("installer_visit");
+            verifyReport=state.getString("verify_report");
+            guardReport=state.getString("guard_report");
+        }
         Settings.changed=settingsChanged;
         render();
     }
-    @Override public void onResume(){super.onResume();Settings.changed=settingsChanged;RuntimeProfile.initializeUi(this);Settings.refreshScopes();render();}
+
+    @Override public void onResume(){
+        super.onResume();
+        if(pendingVisit!=null){
+            returningVisit=pendingVisit;
+            pendingVisit=null;
+        }
+        Settings.changed=settingsChanged;RuntimeProfile.initializeUi(this);Settings.refreshScopes();render();
+    }
     @Override public void onPause(){restoredScroll=scroll==null?0:scroll.getScrollY();super.onPause();}
     @Override public void onSaveInstanceState(Bundle out){
         out.putStringArray("pending_key_shortcut",pendingKeyShortcut);
+        out.putSerializable("installer_visit",pendingVisit!=null?pendingVisit:returningVisit);
+        out.putString("verify_report",verifyReport);
+        out.putString("guard_report",guardReport);
         out.putInt("scroll_y",scroll==null?0:scroll.getScrollY());super.onSaveInstanceState(out);
     }
     @Override public void onDestroy(){if(Settings.changed==settingsChanged)Settings.changed=null;super.onDestroy();}
@@ -234,7 +252,11 @@ public final class MainActivity extends Activity {
             }
             if(section.id.equals("core")){coreSettings(options);continue;}
             if(section.id.equals("keys")){keySettings(options);continue;}
-            if(section.detail!=null)label(options,section.detail,12,ACCENT,false);
+            boolean matchedInstaller=section.id.equals("installer")&&RuntimeProfile.exactInstallerUi(appState(InstallerUi.PACKAGE).version);
+            if(matchedInstaller){
+                label(options,"安装器广告选项已迁移至 NoAdMi。",12,ACCENT,false);
+                options.addView(new InstallerPanel());
+            }else if(section.detail!=null)label(options,section.detail,12,ACCENT,false);
             if (section.id.equals("reports")) telemetryPackageSettings(options);
             for(String key:section.keys){
                 if (TelemetryPackages.managesHook(key)) continue;
@@ -249,6 +271,114 @@ public final class MainActivity extends Activity {
                 opacityOption(options);
                 textOption(options,"剪贴板提示关闭按钮文字","clipboard_close_text","留空沿用原文字，最多 20 个字。",false);
             }
+        }
+    }
+
+    private final class InstallerPanel extends LinearLayout {
+        private final TextView verify,guard,notice;
+        private InstallerSettings state;
+        private boolean busy;
+
+        InstallerPanel(){
+            super(MainActivity.this);
+            setOrientation(VERTICAL);
+            label(this,"安装器设置 · Root",14,INK,true);
+            label(this,"点击下方任一项进入系统设置。由你确认修改，返回后自动核对两项状态。",12,MUTED,false);
+            verify=settingRow("应用安全验证",true);
+            guard=settingRow("安全守护",false);
+            notice=label(this,"",12,MUTED,false);
+            clickable(notice);
+            notice.setOnClickListener(v->request(InstallerSettings.Action.READ));
+        }
+
+        @Override public void onVisibilityAggregated(boolean visible){
+            super.onVisibilityAggregated(visible);
+            if(visible&&!busy)request(InstallerSettings.Action.READ);
+        }
+
+        private TextView settingRow(String title,boolean verification){
+            LinearLayout row=new LinearLayout(getContext());
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(48));
+            label(row,title,14,INK,false).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+            TextView view=label(row,"读取中",13,MUTED,false);
+            view.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+            TextView settings=label(row,"设置 ↗",13,ACCENT,false);
+            settings.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+            settings.setPadding(dp(16),0,0,0);
+            addView(row);
+            TextView report=label(this,"",12,INK,false);
+            refreshers.add(()->{
+                String text=verification?verifyReport:guardReport;
+                report.setVisibility(text==null?GONE:VISIBLE);
+                report.setText(text==null?"":"上次返回时核对\n"+text);
+            });
+            row.setFocusable(true);
+            row.setContentDescription("打开"+title+"系统设置");
+            row.setOnClickListener(v->{
+                if(busy||pendingVisit!=null)return;
+                if(state==null||returningVisit!=null){request(InstallerSettings.Action.READ);return;}
+                pendingVisit=new InstallerSettings.Visit(verification,state);
+                if(verification)request(InstallerSettings.Action.VERIFY);
+                else try{
+                    startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("miui_packageinstaller://com.miui.packageinstaller/"
+                            +(Boolean.TRUE.equals(state.guard)?"safe_mode_settings":"safe_mode")))
+                            .setPackage(InstallerUi.PACKAGE));
+                }catch(ActivityNotFoundException|SecurityException error){
+                    pendingVisit=null;
+                    Toast.makeText(getContext(),"无法打开安全守护",Toast.LENGTH_SHORT).show();
+                }
+            });
+            return view;
+        }
+
+        private String status(Boolean value){
+            return value==null?"状态未知":value?"已开启":"已关闭";
+        }
+
+        private void request(InstallerSettings.Action action){
+            if(busy)return;
+            busy=true;
+            // A launch command may finish before the settings page is dismissed.
+            // Only an explicit READ after resume can complete the comparison.
+            InstallerSettings.Visit visit=action==InstallerSettings.Action.READ?returningVisit:null;
+            notice.setEnabled(false);
+            notice.setText(action==InstallerSettings.Action.READ?"正在读取安装器设置…":"正在处理…");
+            new Thread(()->{
+                try{
+                    InstallerSettings result=InstallerSettings.run(getApplicationContext(),action);
+                    runOnUiThread(()->{
+                        if(isAttachedToWindow()&&visit!=null&&visit==returningVisit){
+                            if(visit.verification)verifyReport=visit.report(result);
+                            else guardReport=visit.report(result);
+                            returningVisit=null;
+                            refresh();
+                        }
+                        showState(result,null);
+                    });
+                }catch(InterruptedException interrupted){
+                    Thread.currentThread().interrupt();
+                    runOnUiThread(()->showState(null,"操作已中断"));
+                }catch(InstallerSettings.Failure error){
+                    runOnUiThread(()->showState(null,error.getMessage()));
+                }catch(java.io.IOException|RuntimeException error){
+                    runOnUiThread(()->showState(null,"读取异常 · "+error.getClass().getSimpleName()));
+                }
+            },"HyperPriv-installer").start();
+        }
+
+        private void showState(InstallerSettings result,String error){
+            busy=false;
+            if(!isAttachedToWindow())return;
+            if(error!=null)pendingVisit=null;
+            state=result;
+            String verified=status(state==null?null:state.verify);
+            String guarded=status(state==null?null:state.guard);
+            verify.setText(verified);
+            guard.setText(guarded);
+            notice.setEnabled(true);
+            notice.setTextColor(error==null?MUTED:ACCENT);
+            notice.setText(error==null?"刷新状态":"读取失败："+error+" · 点击重试");
         }
     }
 
